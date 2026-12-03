@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>인맥</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#1f3a5f">
+<link rel="apple-touch-icon" href="icons/icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--sub:#6a7380;--pri:#1f3a5f;--ac:#e8eef7;--bd:#e2e6ec;--warn:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#12151a;--card:#1b2027;--tx:#e8ebf0;--sub:#98a2b0;--pri:#8fb4ff;--ac:#243044;--bd:#2c343f;--warn:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 -apple-system,"Noto Sans KR",system-ui,sans-serif;padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;background:var(--pri);color:#fff;padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top));display:flex;gap:8px;align-items:center;z-index:5}
+header h1{font-size:18px;margin:0;flex:1}header button{background:none;border:0;color:#fff;font-size:15px;padding:4px 8px}
+main{padding:12px 16px;max-width:720px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin:10px 0}
+.card h3{margin:0 0 6px;font-size:15px;color:var(--sub);font-weight:600}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.row:last-child{border:0}
+.item{padding:10px 0;border-bottom:1px solid var(--bd);cursor:pointer}.item:last-child{border:0}
+.sub{color:var(--sub);font-size:14px}.pre{white-space:pre-wrap}
+.tag{display:inline-block;background:var(--ac);color:var(--pri);border-radius:10px;padding:0 8px;font-size:12px;margin:2px 4px 2px 0}
+input,textarea,select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit}
+textarea{min-height:90px}label{display:block;font-size:13px;color:var(--sub);margin:10px 0 3px}
+.btn{background:var(--pri);color:var(--bg);border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:600;margin:6px 6px 0 0}
+.btn.s{background:var(--ac);color:var(--pri)}.btn.w{background:var(--warn);color:#fff}.btn.b{width:100%}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;background:none;border:0;padding:10px 0;font-size:12px;color:var(--sub)}nav button.on{color:var(--pri);font-weight:700}
+nav button b{display:block;font-size:20px;font-weight:400}
+#banner{background:#fff3cd;color:#664d03;padding:6px 16px;font-size:13px;display:none}
+.lock{min-height:80vh;display:flex;flex-direction:column;justify-content:center;gap:10px;max-width:360px;margin:auto}
+.big{font-size:22px;font-weight:700}.err{color:var(--warn);font-size:14px;min-height:20px}.mono{font-family:ui-monospace,monospace;font-size:20px;letter-spacing:1px;word-break:break-all}
+</style></head><body>
+<div id="banner"></div><div id="app"></div>
+<script src="config.js"></script><script src="crypto.js"></script><script src="sheets.js"></script><script src="app.js"></script>
+</body></html>
