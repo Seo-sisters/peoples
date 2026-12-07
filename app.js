@@ -103,7 +103,7 @@ async function showLock(msg) {
     '<button class="btn b" id="go">잠금 해제</button>' + (bioOk ? '<button class="btn s b" id="bio">Face ID / 지문으로 열기</button>' : '') +
     '<button class="btn s b" id="rec">비밀번호를 잊었어요 (복구키)</button><div class="err" id="err">' + esc(msg || (bio && !bioOk ? '보안을 위해 비밀번호를 다시 입력해 주세요.' : '')) + '</div>');
   $('#go').onclick = () => tryPw($('#pw').value);
-  $('#pw').onkeydown = (e) => e.key === 'Enter' && tryPw($('#pw').value);
+  $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryPw($('#pw').value); });
   if (bioOk) $('#bio').onclick = tryBio;
   $('#rec').onclick = recScreen;
 }
