@@ -49,7 +49,7 @@ async function sync() {
   try {
     banner('동기화 중…');
     const raw = await Sheets.load();
-    S.db = await decryptDb(raw);
+    S.db = await decryptDb(raw); applySens();
     // 대기열 반영 (최신 데이터 위에)
     const ops = S.queue.slice();
     for (const op of ops) {
@@ -79,7 +79,12 @@ async function commit(sheet, kind, fields, id) {
 }
 
 // ---------- 잠금/설정 ----------
-const lockScreen = (html) => { $('#app').innerHTML = '<div class="lock">' + html + '</div>'; };
+const lockScreen = (html) => {
+  $('#app').innerHTML = '<div class="lock">' + html + '</div>';
+  const pws = document.querySelectorAll('.lock input[type=password]');
+  if (pws.length) { const l = document.createElement('label'); l.style.cssText = 'display:flex;gap:8px;align-items:center;margin:0'; l.innerHTML = '<input type="checkbox" style="width:auto;min-height:0"> 입력한 글자 보이기';
+    l.querySelector('input').onchange = (e) => pws.forEach((p) => (p.type = e.target.checked ? 'text' : 'password')); pws[pws.length - 1].insertAdjacentElement('afterend', l); }
+};
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   S.meta = await kvGet('meta');
@@ -94,7 +99,7 @@ async function showLock(msg) {
   }
   const bio = await kvGet('bio'), last = (await kvGet('lastPw')) || 0;
   const bioOk = bio && Date.now() - last < CFG.PASSWORD_DAYS * 86400000;
-  lockScreen('<div class="big">🔐 인맥관리</div><input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password">' +
+  lockScreen('<div class="big">🔐 인맥관리</div><input id="pw" type="password" placeholder="비밀번호" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
     '<button class="btn b" id="go">잠금 해제</button>' + (bioOk ? '<button class="btn s b" id="bio">Face ID / 지문으로 열기</button>' : '') +
     '<button class="btn s b" id="rec">비밀번호를 잊었어요 (복구키)</button><div class="err" id="err">' + esc(msg || (bio && !bioOk ? '보안을 위해 비밀번호를 다시 입력해 주세요.' : '')) + '</div>');
   $('#go').onclick = () => tryPw($('#pw').value);
@@ -176,11 +181,13 @@ function armLock() {
 function go(v, arg) { S.hist.push([S.view, S.arg]); S.view = v; S.arg = arg; render(); window.scrollTo(0, 0); }
 function back() { const h = S.hist.pop(); if (h) { S.view = h[0]; S.arg = h[1]; } else S.view = 'home'; render(); }
 function tab(v) { S.hist = []; S.view = v; S.arg = null; render(); }
+const SVG = (d) => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const NAVI = { home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', inbox: '<path d="M3 13l3-8h12l3 8v6H3z M3 13h5l1 3h6l1-3h5"/>', misc: '<path d="M3 6h7l2 2h9v11H3z"/>', settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>' };
 function shell(title, body, canBack) {
   const pend = S.queue.length ? ' <span class="tag">대기 ' + S.queue.length + '</span>' : '';
-  const nav = [['home', '🏠', '홈'], ['search', '🔍', '검색'], ['inbox', '📥', '수신함'], ['misc', '🗂', '미분류'], ['settings', '⚙️', '설정']]
-    .map(([v, i, l]) => '<button data-act="tab" data-v="' + v + '" class="' + (S.view === v ? 'on' : '') + '"><b>' + i + '</b>' + l + '</button>').join('');
-  $('#app').innerHTML = '<header>' + (canBack ? '<button data-act="back">‹ 뒤로</button>' : '') + '<h1>' + esc(title) + pend + '</h1><button data-act="sync">⟳</button></header><main>' + body + '</main><nav>' + nav + '</nav>';
+  const nav = [['home', '홈'], ['search', '검색'], ['inbox', '수신함'], ['misc', '미분류'], ['settings', '설정']]
+    .map(([v, l]) => '<button data-act="tab" data-v="' + v + '" class="' + (S.view === v ? 'on' : '') + '">' + SVG(NAVI[v]) + l + '</button>').join('');
+  $('#app').innerHTML = '<header>' + (canBack ? '<button data-act="back" aria-label="뒤로">‹ 뒤로</button>' : '') + '<h1>' + esc(title) + pend + '</h1><button data-act="sync" aria-label="동기화">⟳</button></header><main>' + body + '</main><nav>' + nav + '</nav>';
 }
 function render() {
   if (!S.dk) return;
@@ -203,13 +210,13 @@ function home() {
     return '<div class="item"><b>' + esc(m.d) + ' ' + esc(m['제목']) + '</b><div class="sub">' + esc(m['장소']) + '</div>' +
       ids.map((i) => { const p = person(i); if (!p) return ''; const last = lastMeet(i, m.ID);
         return '<div style="margin-top:6px">' + plink(i, p['이름']) + ' <span class="sub">' + esc([p['소속'], p['직함']].filter(Boolean).join(' ')) + '</span>' +
-          (last ? '<div class="sub pre">지난 만남 ' + esc(nd(last['날짜'])) + ' ' + esc(last['제목']) + (last['다음에 물어볼 것'] ? '\n❓ ' + esc(last['다음에 물어볼 것']) : '') + '</div>' : '') + '</div>'; }).join('') + '</div>';
+          (last ? '<div class="sub pre">지난 만남 ' + esc(nd(last['날짜'])) + ' ' + esc(last['제목']) + '</div>' + (last['다음에 물어볼 것'] ? '<div class="call" style="margin:6px 0"><b>다음에 물어볼 것</b>' + esc(last['다음에 물어볼 것']) + '</div>' : '') : '') + '</div>'; }).join('') + '</div>';
   }).join('') : '<div class="sub">예정된 만남이 없습니다.</div>') + '</div>';
   const recent = ms.filter((m) => m.d <= t).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 5);
   h += '<div class="card"><h3>최근 만남</h3>' + recent.map(meetingCard).join('') + '</div>';
-  const bd = upcomingBirthdays(); if (bd.length) h += '<div class="card"><h3>다가오는 생일 (30일, 양력)</h3>' + bd.map((b) => '<div class="row"><span>' + plink(b.p.ID, b.p['이름']) + '</span><span class="sub">' + esc(b.md) + ' (D-' + b.d + ')</span></div>').join('') + '</div>';
+  const bd = upcomingBirthdays(); if (bd.length) h += '<div class="card"><h3>다가오는 생일 (30일)</h3>' + bd.map((b) => '<div class="row"><span class="sub" style="width:auto;flex:1">' + plink(b.p.ID, b.p['이름']) + '</span><span class="sub" style="width:auto">' + (b.lunar ? '음력 ' + esc(b.lm) + ' → ' : '') + esc(b.md) + ' · ' + (b.d ? 'D-' + b.d : '오늘') + '</span></div>').join('') + '</div>';
   const pend = tbl('수신함').rows.filter((r) => r['상태'] !== '처리됨').length;
-  if (pend) h += '<div class="card" data-act="tab" data-v="inbox" style="cursor:pointer">📥 수신함에 처리 대기 <b>' + pend + '</b>건</div>';
+  if (pend) h += '<div class="call" data-act="tab" data-v="inbox" style="cursor:pointer"><b>수신함</b>처리 대기 ' + pend + '건</div>';
   h += '<div class="sub" style="margin:8px 4px">마지막 동기화: ' + esc(S.lastSync || '없음') + '</div>';
   shell('인맥관리', h);
 }
@@ -219,8 +226,13 @@ function lastMeet(pid, excludeId) {
 }
 function upcomingBirthdays() {
   const out = [], now = new Date(); now.setHours(0, 0, 0, 0);
+  let lmap = null;
+  const lunarOf = () => { if (lmap) return lmap; lmap = {}; const f = new Intl.DateTimeFormat('en-u-ca-chinese', { month: 'numeric', day: 'numeric' });
+    for (let k = 0; k <= 30; k++) { const d = new Date(now); d.setDate(now.getDate() + k); d.setHours(12); const m = f.format(d).match(/^(\d+)\/(\d+)$/); if (m) lmap[+m[1] + '-' + +m[2]] = { d, k }; } return lmap; };
   for (const p of tbl('인물').rows) {
-    const m = String(p['생일'] || '').match(/(?:(\d{4})\D+)?(\d{1,2})\D+(\d{1,2})/); if (!m) continue;
+    const raw = String(p['생일'] || ''); const lunar = /음/.test(raw);
+    const m = raw.replace(/음력|\(음\)|음/g, '').match(/(?:(\d{4})\D+)?(\d{1,2})\D+(\d{1,2})/); if (!m) continue;
+    if (lunar) { let hit; try { hit = lunarOf()[+m[2] + '-' + +m[3]]; } catch (e) {} if (hit) out.push({ p, lunar: true, lm: m[2] + '/' + m[3], md: (hit.d.getMonth() + 1) + '/' + hit.d.getDate(), d: hit.k }); continue; }
     let d = new Date(now.getFullYear(), +m[2] - 1, +m[3]); if (d < now) d = new Date(now.getFullYear() + 1, +m[2] - 1, +m[3]);
     const diff = Math.round((d - now) / 86400000); if (diff <= 30) out.push({ p, md: m[2] + '/' + m[3], d: diff });
   }
@@ -234,21 +246,30 @@ function search() {
     '</div><button class="btn b" data-act="newPerson">+ 새 인물</button>');
   const i = $('#q'); i.oninput = () => { S.q = i.value; const pos = i.selectionStart; search(); const j = $('#q'); j.focus(); j.setSelectionRange(pos, pos); };
 }
-function field(label, val, pre) { return val ? '<div class="row"><span class="sub">' + esc(label) + '</span><span' + (pre ? ' class="pre"' : '') + ' style="text-align:right;max-width:70%">' + esc(val) + '</span></div>' : ''; }
+function field(label, val, pre) { return val ? '<div class="row"><span class="sub">' + esc(label) + '</span><span' + (pre ? ' class="pre"' : '') + '>' + esc(val) + '</span></div>' : ''; }
+const BASE = { 인물: ['ID', ...PERSON_F], 만남기록: ['ID', '날짜', '제목', '장소', '유형', '참석자ID', '참석자명', '대화 요약', '다음에 물어볼 것', '미분류'], 경조사: ['ID', '날짜', '내용', '인물ID', '인물명', '구분', '행사', '금액', '참석 여부', '메모'] };
+const extraFields = (sheet) => tbl(sheet).headers.filter((h) => !(BASE[sheet] || []).includes(h));
 function personView(id) {
   const p = person(id); if (!p) return shell('인물', '없는 인물입니다', true);
   const ms = tbl('만남기록').rows.filter((m) => (m['참석자ID'] || '').split(',').map((s) => s.trim()).includes(id)).sort((a, b) => nd(b['날짜']).localeCompare(nd(a['날짜'])));
   const cs = tbl('경조사').rows.filter((c) => c['인물ID'] === id);
-  let h = '<div class="card"><div class="big">' + esc(p['이름']) + ' <span class="sub">' + esc(p['영어이름']) + '</span></div>' +
-    PERSON_F.slice(2).filter((f) => f !== '미분류' && f !== '태그').map((f) => field(f, p[f], f === '관심사/특징' || f === '메모' || f === '가족관계')).join('') +
-    (p['태그'] ? '<div style="margin-top:6px">' + p['태그'].split(',').map((t) => '<span class="tag">' + esc(t.trim()) + '</span>').join('') + '</div>' : '') + '</div>';
-  if (p['미분류']) h += '<div class="card"><h3>미분류 메모</h3><div class="pre">' + esc(p['미분류']) + '</div></div>';
-  h += '<div class="card"><h3>만남 (' + ms.length + ')</h3>' + ms.map((m) => {
-    const sum = (m['대화 요약'] || '').split('\n').filter((l) => l.startsWith('[' + p['이름'] + ']')).join('\n') || m['대화 요약'] || '';
-    return '<div class="item" data-act="meeting" data-id="' + esc(m.ID) + '"><b>' + esc(nd(m['날짜'])) + ' ' + esc(m['제목']) + '</b><div class="sub pre">' + esc(sum.slice(0, 160)) + '</div>' +
-      (m['다음에 물어볼 것'] ? '<div class="sub">❓ ' + esc(m['다음에 물어볼 것']) + '</div>' : '') + '</div>'; }).join('') + '</div>';
-  h += '<div class="card"><h3>경조사 (' + cs.length + ')</h3>' + cs.map((c) => '<div class="row"><span>' + esc(nd(c['날짜'])) + ' ' + esc(c['내용']) + '</span><span class="sub">' + esc([c['구분'], c['금액'] ? Number(String(c['금액']).replace(/\D/g, '')).toLocaleString() + '원' : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</span></div>').join('') + '</div>';
-  h += '<button class="btn" data-act="edit" data-sheet="인물" data-id="' + esc(id) + '">편집</button><button class="btn s" data-act="newMeeting" data-id="' + esc(id) + '">+ 만남</button><button class="btn s" data-act="newCeremony" data-id="' + esc(id) + '">+ 경조사</button>';
+  const tb = S.ptab || 'ov';
+  let h = '<div style="display:flex;gap:16px;align-items:center;margin-top:10px"><div class="avatar">' + esc((p['이름'] || '?')[0]) + '</div><div><div style="font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.25">' + esc(p['이름']) + '</div><div class="sub" style="font-size:14px">' + esc([p['영어이름'], p['소속'], p['직함']].filter(Boolean).join(' · ')) + '</div></div></div>' +
+    (p['태그'] ? '<div style="margin-top:12px">' + p['태그'].split(',').map((t) => '<span class="tag">' + esc(t.trim()) + '</span>').join('') + '</div>' : '') +
+    '<div class="seg">' + [['ov', '개요'], ['meet', '만남 ' + ms.length], ['cer', '경조사 ' + cs.length]].map(([k, l]) => '<button data-act="ptab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
+  if (tb === 'ov') {
+    const nxt = ms.find((m) => m['다음에 물어볼 것']);
+    if (nxt) h += '<div class="call"><b>다음에 물어볼 것</b><span class="pre">' + esc(nxt['다음에 물어볼 것']) + '</span></div>';
+    h += '<div>' + PERSON_F.slice(2).filter((f) => !['미분류', '태그'].includes(f)).concat(extraFields('인물')).map((f) => field(f, p[f], true)).join('') + '</div>';
+    if (p['미분류']) h += '<div class="call"><b>미분류 메모</b><span class="pre">' + esc(p['미분류']) + '</span></div>';
+  } else if (tb === 'meet') {
+    h += '<div style="margin-top:14px">' + (ms.map((m, k) => {
+      const sum = (m['대화 요약'] || '').split('\n').filter((l) => l.startsWith('[' + p['이름'] + ']')).join('\n') || m['대화 요약'] || '';
+      return '<div class="tl" data-act="meeting" data-id="' + esc(m.ID) + '"><div class="d"><i></i>' + (k < ms.length - 1 ? '<u></u>' : '') + '</div><div><div style="font-weight:600">' + esc(m['제목']) + ' <span class="sub" style="font-weight:400">' + esc(nd(m['날짜'])) + '</span></div><div class="sub pre">' + esc(sum.slice(0, 160)) + '</div>' + (m['다음에 물어볼 것'] ? '<div class="sub">다음에: ' + esc(m['다음에 물어볼 것']) + '</div>' : '') + '</div></div>'; }).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>';
+  } else {
+    h += '<div>' + (cs.map((c) => '<div class="row"><span class="sub" style="width:96px">' + esc(nd(c['날짜'])) + '</span><span>' + esc(c['내용']) + '<div class="sub">' + esc([c['구분'], c['금액'] ? Number(String(c['금액']).replace(/\D/g, '')).toLocaleString() + '원' : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</div></span></div>').join('') || '<div class="sub" style="padding:12px 0">기록이 없습니다.</div>') + '</div>';
+  }
+  h += '<div style="margin-top:14px"><button class="btn" data-act="edit" data-sheet="인물" data-id="' + esc(id) + '">편집</button><button class="btn s" data-act="newMeeting" data-id="' + esc(id) + '">+ 만남</button><button class="btn s" data-act="newCeremony" data-id="' + esc(id) + '">+ 경조사</button></div>';
   shell(p['이름'], h, true);
 }
 function meetingView(id) {
@@ -256,7 +277,7 @@ function meetingView(id) {
   const ids = (m['참석자ID'] || '').split(',').map((s) => s.trim()).filter(Boolean);
   shell(m['제목'], '<div class="card">' + field('날짜', nd(m['날짜'])) + field('장소', m['장소']) + field('유형', m['유형']) +
     '<div class="row"><span class="sub">참석자</span><span>' + ids.map((i) => plink(i, (person(i) || {})['이름'] || i)).join('') + '</span></div></div>' +
-    '<div class="card"><h3>대화 요약</h3><div class="pre">' + esc(m['대화 요약']) + '</div></div>' + (m['다음에 물어볼 것'] ? '<div class="card"><h3>다음에 물어볼 것</h3><div class="pre">' + esc(m['다음에 물어볼 것']) + '</div></div>' : '') +
+    '<div class="card"><h3>대화 요약</h3><div class="pre">' + esc(m['대화 요약']) + '</div></div>' + (m['다음에 물어볼 것'] ? '<div class="call"><b>다음에 물어볼 것</b><span class="pre">' + esc(m['다음에 물어볼 것']) + '</span></div>' : '') +
     (m['미분류'] ? '<div class="card"><h3>미분류</h3><div class="pre">' + esc(m['미분류']) + '</div></div>' : '') +
     '<button class="btn" data-act="edit" data-sheet="만남기록" data-id="' + esc(id) + '">편집</button>', true);
 }
@@ -300,9 +321,29 @@ function inbox() {
 }
 function misc() {
   const ps = tbl('인물').rows.filter((p) => p['미분류']), ms = tbl('만남기록').rows.filter((m) => m['미분류']), fd = tbl('필드사전').rows;
-  shell('미분류', '<div class="card"><h3>인물 (' + ps.length + ')</h3>' + ps.map((p) => '<div class="item" data-act="person" data-id="' + p.ID + '"><b>' + esc(p['이름']) + '</b><div class="sub pre">' + esc(p['미분류']) + '</div></div>').join('') + '</div>' +
-    '<div class="card"><h3>만남 (' + ms.length + ')</h3>' + ms.map((m) => '<div class="item" data-act="meeting" data-id="' + m.ID + '"><b>' + esc(m['제목']) + '</b><div class="sub pre">' + esc(m['미분류']) + '</div></div>').join('') + '</div>' +
-    '<div class="card"><h3>필드사전 (칸 추가 후보)</h3>' + (fd.map((r) => '<div class="row"><span>' + esc(r['임시 필드명']) + ' <span class="sub">' + esc(r['대상 시트']) + '</span></span><span class="sub">' + esc(r['발견 횟수']) + '회 · ' + esc(r['승격 상태']) + '</span></div>').join('') || '<div class="sub">없음</div>') + '</div>');
+  shell('미분류', '<div class="card"><h3>필드사전 (칸 추가 후보)</h3>' + (fd.map((r) => '<div class="row"><span style="flex:1">' + esc(r['임시 필드명']) + ' <span class="sub">' + esc(r['대상 시트']) + ' · ' + esc(r['발견 횟수']) + '회</span><div class="sub">' + esc(r['예시']) + '</div></span>' +
+    (r['승격 상태'] === '승격됨' ? '<span class="tag">승격됨</span>' : '<button class="btn s" style="margin:0" data-act="promote" data-id="' + r._row + '">칸 추가</button>') + '</div>').join('') || '<div class="sub" style="padding:10px 0">없음</div>') +
+    '<button class="btn s" data-act="newCol">+ 새 칸 직접 추가</button></div>' +
+    '<div class="card"><h3>인물 미분류 (' + ps.length + ')</h3>' + ps.map((p) => '<div class="item" data-act="person" data-id="' + p.ID + '"><b>' + esc(p['이름']) + '</b><div class="sub pre">' + esc(p['미분류']) + '</div></div>').join('') + '</div>' +
+    '<div class="card"><h3>만남 미분류 (' + ms.length + ')</h3>' + ms.map((m) => '<div class="item" data-act="meeting" data-id="' + m.ID + '"><b>' + esc(m['제목']) + '</b><div class="sub pre">' + esc(m['미분류']) + '</div></div>').join('') + '</div>');
+}
+async function addColumn(sheet, name, sensitive) {
+  if (!SENS[sheet] && !['인물', '만남기록', '경조사'].includes(sheet)) throw new Error('알 수 없는 시트: ' + sheet);
+  const t = tbl(sheet); if (t.headers.includes(name)) throw new Error('이미 있는 칸입니다: ' + name);
+  if (!navigator.onLine) throw new Error('온라인에서만 칸을 추가할 수 있습니다.');
+  await Sheets.getToken();
+  t.headers.push(name); await Sheets.updateRow(sheet, 1, t.headers);
+  if (sensitive) { SENS[sheet].push(name); await saveSens(); }
+  await saveCache();
+}
+async function saveSens() {
+  const val = JSON.stringify({ 인물: SENS['인물'].slice(5), 경조사: SENS['경조사'].slice(2), 만남기록: SENS['만남기록'] });
+  const row = tbl('앱설정').rows.find((r) => r['키'] === 'sens');
+  if (row) { row['값'] = val; await Sheets.updateRow('앱설정', row._row, ['sens', val]); } else { await Sheets.appendRow('앱설정', ['sens', val]); tbl('앱설정').rows.push({ 키: 'sens', 값: val, _row: tbl('앱설정').rows.length + 2 }); }
+}
+function applySens() {
+  const row = tbl('앱설정').rows.find((r) => r['키'] === 'sens'); if (!row) return;
+  try { const o = JSON.parse(row['값']); for (const k of Object.keys(o)) for (const f of o[k]) if (SENS[k] && !SENS[k].includes(f)) SENS[k].push(f); } catch (e) {}
 }
 async function settings() {
   const bio = await kvGet('bio'), al = localStorage.getItem('autoLock') || '30';
@@ -326,7 +367,7 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]'); if (!el) return; e.preventDefault();
   const a = el.dataset.act, id = el.dataset.id;
   if (a === 'tab') tab(el.dataset.v); else if (a === 'back') back(); else if (a === 'sync') { try { await Sheets.getToken(); } catch (x) { banner('로그인 실패: ' + x.message); return; } sync(); }
-  else if (a === 'person') go('person', id); else if (a === 'meeting') go('meeting', id);
+  else if (a === 'ptab') { S.ptab = el.dataset.v; render(); } else if (a === 'person') { S.ptab = 'ov'; go('person', id); } else if (a === 'meeting') go('meeting', id);
   else if (a === 'edit') go('form', { sheet: el.dataset.sheet, id });
   else if (a === 'newPerson') go('form', { sheet: '인물' });
   else if (a === 'newMeeting') go('form', { sheet: '만남기록', init: { '참석자명': person(id)['이름'], '날짜': today() } });
@@ -335,6 +376,10 @@ document.addEventListener('click', async (e) => {
   else if (a === 'inboxDone') { const row = +id; const r = tbl('수신함').rows.find((x) => x._row === row); r['상태'] = '처리됨'; S.queue.push({ op: 'raw', sheet: '수신함', row, state: '처리됨' }); await saveCache(); render(); if (navigator.onLine) sync(); }
   else if (a === 'bioReg') bioRegister(); else if (a === 'lock') showLock();
   else if (a === 'encAll') encryptAll();
+  else if (a === 'promote') { const r = tbl('필드사전').rows.find((x) => x._row === +id); const sensitive = confirm('"' + r['임시 필드명'] + '" 칸을 추가합니다.\n연락처처럼 민감한 정보라 암호화할까요?\n(확인=암호화, 취소=평문)');
+    try { await addColumn(r['대상 시트'], r['임시 필드명'], sensitive); const hs = tbl('필드사전').headers; r['승격 상태'] = '승격됨'; await Sheets.updateRow('필드사전', r._row, hs.map((x) => r[x] || '')); await saveCache(); render(); alert('칸이 추가되었습니다. 인물 편집 화면에서 값을 입력하고, 미분류 메모에 있던 내용은 옮겨 주세요.'); } catch (x) { alert('실패: ' + x.message); } }
+  else if (a === 'newCol') { const sh = prompt('대상 시트 (인물 / 만남기록 / 경조사)', '인물'); if (!sh) return; const nm = (prompt('새 칸 이름') || '').trim(); if (!nm) return; const sens = confirm('암호화할까요? (확인=암호화)');
+    try { await addColumn(sh.trim(), nm, sens); render(); alert('추가되었습니다.'); } catch (x) { alert('실패: ' + x.message); } }
   else if (a === 'chpw') { const n = prompt('새 비밀번호 (8자 이상)'); if (n && n.length >= 8) { S.meta = await P.rewrapPassword(S.meta, S.dkRaw, n); await kvSet('meta', S.meta); await kvDel('bio'); try { await Sheets.getToken(); await saveMeta(); alert('변경되었습니다. 생체인증은 다시 등록해 주세요.'); } catch (x) { alert('시트 저장 실패 — 온라인에서 다시 시도: ' + x.message); } } }
   else if (a === 'newRec') { try { const r = await P.reissueRecovery(S.meta, S.dkRaw); await Sheets.getToken(); S.meta = r.meta; await saveMeta(); await kvSet('meta', S.meta); alert('새 복구키 (지금만 표시):\n\n' + r.recovery); } catch (x) { alert('실패: ' + x.message); } }
 });
