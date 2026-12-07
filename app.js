@@ -1,6 +1,6 @@
 (function () {
 const P = window.PCrypto, CFG = window.CONFIG;
-const SENS = { 인물: ['연락처', '이메일', '생일', '가족관계', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [] };
+const SENS = { 인물: ['연락처', '이메일', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [] };
 const PERSON_F = ['이름', '영어이름', '소속', '직함', '관계', '알게 된 경로', '연락처', '이메일', '생일', '주소', '가족관계', '관심사/특징', '태그', '친밀도', '마지막 만남', '메모', '미분류'];
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -26,7 +26,7 @@ async function decryptDb(raw) {
   const db = {};
   for (const n of Object.keys(raw)) {
     const t = raw[n]; db[n] = { headers: t.headers, rows: [] };
-    for (const r of t.rows) { const o = { ...r }; for (const h of SENS[n] || []) if (o[h]) o[h] = await P.decField(S.dk, o[h]); db[n].rows.push(o); }
+    for (const r of t.rows) { const o = { ...r }; for (const h of t.headers) if (o[h] && P.isEnc(o[h])) o[h] = await P.decField(S.dk, o[h]); db[n].rows.push(o); }
   }
   return db;
 }
@@ -337,7 +337,7 @@ async function addColumn(sheet, name, sensitive) {
   await saveCache();
 }
 async function saveSens() {
-  const val = JSON.stringify({ 인물: SENS['인물'].slice(5), 경조사: SENS['경조사'].slice(2), 만남기록: SENS['만남기록'] });
+  const val = JSON.stringify({ 인물: SENS['인물'].slice(3), 경조사: SENS['경조사'].slice(2), 만남기록: SENS['만남기록'] });
   const row = tbl('앱설정').rows.find((r) => r['키'] === 'sens');
   if (row) { row['값'] = val; await Sheets.updateRow('앱설정', row._row, ['sens', val]); } else { await Sheets.appendRow('앱설정', ['sens', val]); tbl('앱설정').rows.push({ 키: 'sens', 값: val, _row: tbl('앱설정').rows.length + 2 }); }
 }
@@ -356,7 +356,7 @@ async function settings() {
 }
 function countPlain() { let n = 0; for (const s of Object.keys(SENS)) for (const r of tbl(s).rows) for (const h of SENS[s]) if (r[h] && !String(r[h]).startsWith('⚠')) n++; return n; }
 async function encryptAll() {
-  if (!confirm('시트의 연락처/이메일/생일/가족관계/주소/경조금 금액·메모를 암호화합니다. 이후 Claude는 이 칸을 읽지 못합니다. 진행할까요?')) return;
+  if (!confirm('시트의 연락처/이메일/주소/경조금 금액·메모를 암호화합니다(생일·가족관계는 평문으로 정리). 이후 Claude는 이 칸을 읽지 못합니다. 진행할까요?')) return;
   try { banner('암호화 중…'); while (S.busy) await new Promise((r) => setTimeout(r, 100)); await sync();
     for (const s of ['인물', '경조사']) { const t = tbl(s); if (!t.rows.length) continue; const vals = []; for (const r of t.rows) vals.push(await rowValues(s, r)); await Sheets.writeAll(s, vals); }
     banner(''); alert('완료되었습니다.'); await sync();
