@@ -1,7 +1,7 @@
 // Google Sheets 연동 (OAuth 토큰: Google Identity Services)
 (function () {
   const C = () => window.CONFIG, BASE = 'https://sheets.googleapis.com/v4/spreadsheets/';
-  const NAMES = ['인물', '만남기록', '경조사', '수신함', '필드사전', '앱설정'];
+  const NAMES = ['인물', '만남기록', '경조사', '수신함', '필드사전', '앱설정', '이력'];
   let token = null, exp = 0, client = null;
   function loadGsi() {
     return new Promise((res, rej) => {

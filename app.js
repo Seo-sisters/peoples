@@ -1,6 +1,6 @@
 (function () {
 const P = window.PCrypto, CFG = window.CONFIG;
-const SENS = { 인물: ['연락처', '이메일', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [] };
+const SENS = { 인물: ['연락처', '이메일', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [], 이력: [] };
 const PERSON_F = ['이름', '영어이름', '소속', '직함', '관계', '알게 된 경로', '연락처', '이메일', '생일', '주소', '가족관계', '관심사/특징', '태그', '친밀도', '마지막 만남', '메모', '미분류'];
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -36,7 +36,7 @@ async function saveCache() {
 }
 async function loadCache() {
   const c = await kvGet('cache'), q = await kvGet('queue');
-  S.db = c ? await P.decJSON(S.dk, c) : { 인물: { headers: [], rows: [] }, 만남기록: { headers: [], rows: [] }, 경조사: { headers: [], rows: [] }, 수신함: { headers: [], rows: [] }, 필드사전: { headers: [], rows: [] } };
+  S.db = c ? await P.decJSON(S.dk, c) : { 인물: { headers: [], rows: [] }, 만남기록: { headers: [], rows: [] }, 경조사: { headers: [], rows: [] }, 수신함: { headers: [], rows: [] }, 필드사전: { headers: [], rows: [] }, 이력: { headers: [], rows: [] } };
   S.queue = q ? await P.decJSON(S.dk, q) : [];
 }
 async function rowValues(sheet, o) {
@@ -94,12 +94,12 @@ async function boot() {
 async function showLock(msg) {
   S.dk = S.dkRaw = null;
   if (!S.meta) {
-    lockScreen('<div class="big">🔐 인맥관리</div><div class="sub">처음 사용입니다. Google 계정으로 로그인해 시트에 연결합니다.</div><button class="btn b" id="first">Google 로그인하고 시작</button><div class="err" id="err"></div>');
+    lockScreen('<div class="big">🔐 PEOPLEs</div><div class="sub">처음 사용입니다. Google 계정으로 로그인해 시트에 연결합니다.</div><button class="btn b" id="first">Google 로그인하고 시작</button><div class="err" id="err"></div>');
     $('#first').onclick = firstRun; return;
   }
   const bio = await kvGet('bio'), last = (await kvGet('lastPw')) || 0;
   const bioOk = bio && Date.now() - last < CFG.PASSWORD_DAYS * 86400000;
-  lockScreen('<div class="big">🔐 인맥관리</div><input id="pw" type="password" placeholder="비밀번호" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
+  lockScreen('<div class="big">🔐 PEOPLEs</div><input id="pw" type="password" placeholder="비밀번호" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">' +
     '<button class="btn b" id="go">잠금 해제</button>' + (bioOk ? '<button class="btn s b" id="bio">Face ID / 지문으로 열기</button>' : '') +
     '<button class="btn s b" id="rec">비밀번호를 잊었어요 (복구키)</button><div class="err" id="err">' + esc(msg || (bio && !bioOk ? '보안을 위해 비밀번호를 다시 입력해 주세요.' : '')) + '</div>');
   $('#go').onclick = () => tryPw($('#pw').value);
@@ -150,7 +150,7 @@ async function firstRun() {
 async function bioRegister() {
   if (!window.PublicKeyCredential) return alert('이 기기/브라우저는 생체인증을 지원하지 않습니다.');
   try {
-    const cred = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: '인맥관리' },
+    const cred = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'PEOPLEs' },
       user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'me', displayName: 'me' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000 } });
     const dev = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
@@ -218,7 +218,7 @@ function home() {
   const pend = tbl('수신함').rows.filter((r) => r['상태'] !== '처리됨').length;
   if (pend) h += '<div class="call" data-act="tab" data-v="inbox" style="cursor:pointer"><b>수신함</b>처리 대기 ' + pend + '건</div>';
   h += '<div class="sub" style="margin:8px 4px">마지막 동기화: ' + esc(S.lastSync || '없음') + '</div>';
-  shell('인맥관리', h);
+  shell('PEOPLEs', h);
 }
 function lastMeet(pid, excludeId) {
   return tbl('만남기록').rows.filter((m) => m.ID !== excludeId && (m['참석자ID'] || '').split(',').map((s) => s.trim()).includes(pid) && nd(m['날짜']) <= today())
@@ -253,10 +253,11 @@ function personView(id) {
   const p = person(id); if (!p) return shell('인물', '없는 인물입니다', true);
   const ms = tbl('만남기록').rows.filter((m) => (m['참석자ID'] || '').split(',').map((s) => s.trim()).includes(id)).sort((a, b) => nd(b['날짜']).localeCompare(nd(a['날짜'])));
   const cs = tbl('경조사').rows.filter((c) => c['인물ID'] === id);
+  const hist = tbl('이력').rows.filter((r) => r['ID'] === id || (r['이름'] && r['이름'] === p['이름'])).sort((x, y) => String(y['기록일']).localeCompare(String(x['기록일'])));
   const tb = S.ptab || 'ov';
   let h = '<div style="display:flex;gap:16px;align-items:center;margin-top:10px"><div class="avatar">' + esc((p['이름'] || '?')[0]) + '</div><div><div style="font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.25">' + esc(p['이름']) + '</div><div class="sub" style="font-size:14px">' + esc([p['영어이름'], p['소속'], p['직함']].filter(Boolean).join(' · ')) + '</div></div></div>' +
     (p['태그'] ? '<div style="margin-top:12px">' + p['태그'].split(',').map((t) => '<span class="tag">' + esc(t.trim()) + '</span>').join('') + '</div>' : '') +
-    '<div class="seg">' + [['ov', '개요'], ['meet', '만남 ' + ms.length], ['cer', '경조사 ' + cs.length]].map(([k, l]) => '<button data-act="ptab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
+    '<div class="seg">' + [['ov', '개요'], ['meet', '만남 ' + ms.length], ['cer', '경조사 ' + cs.length], ['hist', '이전 기록 ' + hist.length]].map(([k, l]) => '<button data-act="ptab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
   if (tb === 'ov') {
     const nxt = ms.find((m) => m['다음에 물어볼 것']);
     if (nxt) h += '<div class="call"><b>다음에 물어볼 것</b><span class="pre">' + esc(nxt['다음에 물어볼 것']) + '</span></div>';
@@ -266,6 +267,8 @@ function personView(id) {
     h += '<div style="margin-top:14px">' + (ms.map((m, k) => {
       const sum = (m['대화 요약'] || '').split('\n').filter((l) => l.startsWith('[' + p['이름'] + ']')).join('\n') || m['대화 요약'] || '';
       return '<div class="tl" data-act="meeting" data-id="' + esc(m.ID) + '"><div class="d"><i></i>' + (k < ms.length - 1 ? '<u></u>' : '') + '</div><div><div style="font-weight:600">' + esc(m['제목']) + ' <span class="sub" style="font-weight:400">' + esc(nd(m['날짜'])) + '</span></div><div class="sub pre">' + esc(sum.slice(0, 160)) + '</div>' + (m['다음에 물어볼 것'] ? '<div class="sub">다음에: ' + esc(m['다음에 물어볼 것']) + '</div>' : '') + '</div></div>'; }).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>';
+  } else if (tb === 'hist') {
+    h += '<div style="margin-top:6px"><div class="sub" style="padding:8px 0">덮어쓰기 전의 값을 보관한 기록입니다.</div>' + (hist.map((r) => '<div class="row"><span class="sub" style="width:96px">' + esc(nd(r['기록일'])) + '</span><span><b>' + esc(r['항목'] || '') + '</b> <span class="sub">' + esc(r['대상 시트'] || '') + '</span><div class="pre">' + esc(r['이전 값'] || '') + '</div>' + (r['새 값'] ? '<div class="sub pre">→ ' + esc(r['새 값']) + '</div>' : '') + (r['사유'] ? '<div class="sub">' + esc(r['사유']) + '</div>' : '') + '</span></div>').join('') || '<div class="sub" style="padding:12px 0">이전 기록이 없습니다.</div>') + '</div>';
   } else {
     h += '<div>' + (cs.map((c) => '<div class="row"><span class="sub" style="width:96px">' + esc(nd(c['날짜'])) + '</span><span>' + esc(c['내용']) + '<div class="sub">' + esc([c['구분'], c['금액'] ? Number(String(c['금액']).replace(/\D/g, '')).toLocaleString() + '원' : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</div></span></div>').join('') || '<div class="sub" style="padding:12px 0">기록이 없습니다.</div>') + '</div>';
   }
