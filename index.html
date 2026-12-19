@@ -24,7 +24,7 @@ main{padding:8px 18px 12px;max-width:720px;margin:auto}
 .item{padding:10px 0;border-bottom:1px solid var(--bd);cursor:pointer}
 .sub{color:var(--sub);font-size:13px}.pre{white-space:pre-wrap}
 .tag{display:inline-flex;align-items:center;gap:4px;background:var(--ac);color:var(--pri2);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;margin:2px 4px 2px 0;text-decoration:none;border:1px solid var(--bd)}.tag img{width:14px;height:14px}
-.pl{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd);cursor:pointer}.pl .nm{font-weight:700;font-size:16px}.pl>div:nth-child(2){flex:1;min-width:0}.pl .st{color:var(--star)}.pl .st svg{width:20px;height:20px;fill:var(--star)}
+.pl{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--bd);cursor:pointer}.pl .nm{font-weight:700;font-size:16px}.pl>div:not(.av){flex:1;min-width:0}.pl .st{color:var(--star)}.pl .st svg{width:20px;height:20px;fill:var(--star)}
 .av{border-radius:50%;background:#CDEBFA;flex:none;object-fit:cover;overflow:hidden}.av img{width:100%;height:100%}
 .av.s{width:46px;height:46px}.av.m{width:36px;height:36px}.av.l{width:104px;height:104px;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .hero{position:relative;margin:0 -18px;padding:14px 18px 0;background:linear-gradient(#EAF7FB,#F4FAFB);display:flex;gap:16px;align-items:center;overflow:hidden}
@@ -44,11 +44,16 @@ select{background-image:none}textarea{min-height:96px}label{display:block;font-s
 .mb{position:relative;background:var(--card);border:1.5px solid var(--bd);border-radius:18px;padding:10px 6px 8px;text-align:center;font:inherit;font-size:14px;font-weight:700;color:var(--tx);cursor:pointer}.mb img{width:68px;height:68px;margin:0 auto 4px}
 .mb .bd{position:absolute;top:6px;right:8px;background:#E5484D;color:#fff;border-radius:999px;min-width:20px;height:20px;font-size:12px;line-height:20px;padding:0 5px}
 .logo{width:100%;max-width:420px;margin:6px auto 0}
+.av img.ph{object-fit:cover}.phrow{display:flex;gap:12px;align-items:center;margin:6px 0}.phrow .av.l{width:84px;height:84px}
+.crop{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:50;display:flex;align-items:center;justify-content:center}.cbox{text-align:center;padding:16px}
+.cv{position:relative;width:280px;height:280px;margin:12px auto;overflow:hidden;border-radius:12px;touch-action:none}.cv canvas{display:block;touch-action:none}.cv .ring{position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 400px rgba(0,0,0,.55);border:2px solid #fff;pointer-events:none}.crop input[type=range]{width:240px;padding:0;border:0;background:transparent;min-height:34px;accent-color:#0E7C8B;box-shadow:none}
 .picker{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0}.picker button{padding:0;border:2.5px solid transparent;border-radius:50%;background:none}.picker button.on{border-color:var(--pri)}.picker .av{width:52px;height:52px}
 .dec{display:flex;align-items:center;gap:12px;background:var(--card);border:1.5px solid var(--bd);border-radius:16px;padding:6px 14px;margin:8px 0}.dec img{width:72px;height:72px}
 nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
 nav button{flex:1;background:none;border:0;padding:8px 0 8px;font:inherit;font-size:11px;color:var(--sub);min-height:54px;position:relative}nav button.on{color:var(--pri);font-weight:700}
 nav svg{display:block;margin:0 auto 2px;width:24px;height:24px}nav .bd{position:absolute;top:4px;left:55%;background:#E5484D;color:#fff;border-radius:999px;min-width:16px;height:16px;font-size:10px;line-height:16px;padding:0 4px}
+.stack{display:flex;flex:none}.stack .av{margin-left:-12px;border:2px solid var(--card)}.stack .av:first-child{margin-left:0}
+.bars{display:flex;align-items:flex-end;gap:6px;height:110px;margin-top:22px}.bars>div{flex:1;background:var(--pri);border-radius:6px 6px 0 0;min-height:3px;position:relative}.bars b{position:absolute;top:-16px;left:0;right:0;text-align:center;font-size:10px;color:var(--sub);font-weight:600}.bl{display:flex;gap:6px;margin-top:4px}.bl span{flex:1;text-align:center;font-size:10px;color:var(--sub)}
 #banner{background:var(--ac);color:var(--pri2);padding:6px 16px;font-size:13px;display:none}
 .lock{min-height:80vh;display:flex;flex-direction:column;justify-content:center;gap:10px;max-width:360px;margin:auto;padding:0 20px;align-items:stretch}
 .lock .logo{margin-bottom:6px}.lock .cl{width:150px;margin:0 auto}

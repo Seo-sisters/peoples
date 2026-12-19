@@ -1,6 +1,6 @@
 (function () {
 const P = window.PCrypto, CFG = window.CONFIG;
-const SENS = { 인물: ['연락처', '이메일', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [], 이력: [] };
+const SENS = { 인물: ['연락처', '이메일', '주소'], 경조사: ['금액', '메모'], 만남기록: [], 수신함: [], 필드사전: [], 앱설정: [], 이력: [], 모임: [], 사진: ['사진'] };
 const PERSON_F = ['이름', '영어이름', '소속', '직함', '관계', '알게 된 경로', '연락처', '이메일', '생일', '주소', '가족관계', '관심사/특징', '태그', '친밀도', '마지막 만남', '메모', '미분류'];
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -36,7 +36,7 @@ async function saveCache() {
 }
 async function loadCache() {
   const c = await kvGet('cache'), q = await kvGet('queue');
-  S.db = c ? await P.decJSON(S.dk, c) : { 인물: { headers: [], rows: [] }, 만남기록: { headers: [], rows: [] }, 경조사: { headers: [], rows: [] }, 수신함: { headers: [], rows: [] }, 필드사전: { headers: [], rows: [] }, 이력: { headers: [], rows: [] } };
+  S.db = c ? await P.decJSON(S.dk, c) : { 인물: { headers: [], rows: [] }, 만남기록: { headers: [], rows: [] }, 경조사: { headers: [], rows: [] }, 수신함: { headers: [], rows: [] }, 필드사전: { headers: [], rows: [] }, 이력: { headers: [], rows: [] }, 모임: { headers: [], rows: [] }, 사진: { headers: [], rows: [] } };
   S.queue = q ? await P.decJSON(S.dk, q) : [];
 }
 async function rowValues(sheet, o) {
@@ -50,24 +50,26 @@ async function sync() {
     banner('동기화 중…');
     const raw = await Sheets.load();
     S.db = await decryptDb(raw); applySens();
-    try { const pt = tbl('인물'), need = ['즐겨찾기', '아바타'].filter((h) => pt.headers.length && !pt.headers.includes(h)); if (need.length) { pt.headers.push(...need); await Sheets.updateRow('인물', 1, pt.headers); } } catch (e) {}
+    try { const pt = tbl('인물'), need = ['즐겨찾기', '아바타', '성별'].filter((h) => pt.headers.length && !pt.headers.includes(h)); if (need.length) { pt.headers.push(...need); await Sheets.updateRow('인물', 1, pt.headers); } } catch (e) {}
     // 대기열 반영 (최신 데이터 위에)
     const ops = S.queue.slice();
     for (const op of ops) {
       const t = tbl(op.sheet);
-      if (op.op === 'raw') { const cur = t.rows.find((r) => r._row === op.row); if (cur) { cur['상태'] = op.state; await Sheets.updateRow(op.sheet, cur._row, await rowValues(op.sheet, cur)); } S.queue.shift(); continue; }
+      if (op.op === 'raw') { const cur = t.rows.find((r) => r._row === op.row); if (cur) { cur['상태'] = op.state; if (op.memo) cur['처리메모'] = cur['처리메모'] ? cur['처리메모'] + ' · ' + op.memo : op.memo; await Sheets.updateRow(op.sheet, cur._row, await rowValues(op.sheet, cur)); } S.queue.shift(); continue; }
       if (op.op === 'update') {
         const cur = t.rows.find((r) => r.ID === op.id); if (!cur) { S.queue.shift(); continue; }
         Object.assign(cur, op.fields); await Sheets.updateRow(op.sheet, cur._row, await rowValues(op.sheet, cur));
       } else {
-        const o = { ...op.fields }; if (t.rows.some((r) => r.ID === o.ID)) o.ID = nextId(o.ID[0], op.sheet);
+        const o = { ...op.fields };
+        if (op.sheet === '사진') { const ex = t.rows.find((r) => r.ID === o.ID); if (ex) { ex['사진'] = o['사진']; await Sheets.updateRow('사진', ex._row, await rowValues('사진', ex)); S.queue.shift(); continue; } }
+        else if (t.rows.some((r) => r.ID === o.ID)) o.ID = nextId(o.ID[0], op.sheet);
         await Sheets.appendRow(op.sheet, await rowValues(op.sheet, o)); o._row = t.rows.length + 2; t.rows.push(o);
       }
       S.queue.shift();
     }
     S.lastSync = new Date().toLocaleString('ko-KR'); await kvSet('lastSync', S.lastSync);
-    await saveCache(); banner(''); render();
-  } catch (e) { banner('오프라인/동기화 실패: ' + e.message.slice(0, 80) + (S.queue.length ? ' (대기 ' + S.queue.length + '건)' : '')); }
+    await saveCache(); S.lastOk = true; banner(''); render();
+  } catch (e) { S.lastOk = false; banner('오프라인/동기화 실패: ' + e.message.slice(0, 80) + (S.queue.length ? ' (대기 ' + S.queue.length + '건)' : '')); }
   finally { S.busy = false; if (S.again) { S.again = false; sync(); } }
 }
 async function commit(sheet, kind, fields, id) {
@@ -93,7 +95,7 @@ async function boot() {
   showLock();
 }
 async function showLock(msg) {
-  S.dk = S.dkRaw = null;
+  S.dk = S.dkRaw = null; Sheets.clear();
   if (!S.meta) {
     lockScreen(IMG('logo-hero', 'logo', 'PEOPLEs') + '<div class="sub" style="text-align:center">처음 사용입니다. Google 계정으로 로그인해 시트에 연결합니다.</div><button class="btn b" id="first">Google 로그인하고 시작</button><div class="err" id="err"></div>');
     $('#first').onclick = firstRun; return;
@@ -110,8 +112,9 @@ async function showLock(msg) {
 }
 async function afterUnlock(u, viaPw) {
   S.dk = u.dk; S.dkRaw = u.dkRaw; if (viaPw) await kvSet('lastPw', Date.now());
+  await Sheets.bind({ load: async () => { const v = await kvGet('tok'); return v ? P.decJSON(S.dk, v) : null; }, save: async (o) => kvSet('tok', await P.encJSON(S.dk, o)) });
   await loadCache(); S.view = 'home'; S.hist = []; render(); armLock();
-  if (navigator.onLine) sync();
+  if (navigator.onLine) { if (await Sheets.hasToken()) sync(); else banner('오프라인 데이터입니다. 최신 내용으로 갱신하려면 오른쪽 위 ⟳ 를 눌러 주세요.'); }
 }
 async function tryPw(pw) {
   const u = await P.unlock(S.meta, pw); if (!u) { $('#err').textContent = '비밀번호가 맞지 않습니다.'; return; }
@@ -172,7 +175,7 @@ let lockTimer = null;
 function armLock() {
   document.addEventListener('visibilitychange', () => {
     if (!S.dk) return;
-    if (document.hidden) { const sec = parseInt(localStorage.getItem('autoLock') || '30'); lockTimer = setTimeout(() => showLock(), sec * 1000); }
+    if (document.hidden) { const sec = parseInt(localStorage.getItem('autoLock') || '600'); lockTimer = setTimeout(() => showLock(), sec * 1000); }
     else if (lockTimer) { clearTimeout(lockTimer); lockTimer = null; }
   });
   window.addEventListener('online', () => S.dk && sync());
@@ -207,15 +210,55 @@ const ICO = {
 const FIELD_ICO = { 소속: 'building', 직함: 'case', 관계: 'share', '알게 된 경로': 'flag', 연락처: 'phone', 이메일: 'mail', 생일: 'gift', 주소: 'pin', 가족관계: 'users', '관심사/특징': 'tag', 태그: 'tag', '마지막 만남': 'cal', 친밀도: 'star', 메모: 'chat' };
 const tagsOf = (p) => (p['태그'] || '').split(',').map((s) => s.trim()).filter(Boolean);
 const isFav = (p) => !!String(p['즐겨찾기'] || '').trim();
-function avatarNo(p) { const a = String(p['아바타'] || '').padStart(2, '0'); if (/^0[1-8]$/.test(a)) return a; let s = 0; for (const c of String(p.ID || p['이름'] || '')) s += c.charCodeAt(0); return '0' + ((s % 8) + 1); }
-const avatar = (p, size) => '<div class="av ' + size + '">' + IMG('avatar-' + avatarNo(p)) + '</div>';
+const MALE = ['01', '03', '04', '07'], FEMALE = ['02', '05', '06', '08'], ALLAV = ['01', '02', '03', '04', '05', '06', '07', '08'];
+const poolOf = (g) => (g === '남' ? MALE : g === '여' ? FEMALE : ALLAV);
+function avatarNo(p) { const a = String(p['아바타'] || '').padStart(2, '0'); if (/^0[1-8]$/.test(a)) return a; const pool = poolOf(String(p['성별'] || '').trim()); let s = 0; for (const c of String(p.ID || p['이름'] || '')) s += c.charCodeAt(0); return pool[s % pool.length]; }
+const pickerHtml = (g, cur) => poolOf(g).map((n) => '<button type="button" data-act="pickAv" data-v="' + n + '" class="' + (cur === n ? 'on' : '') + '"><div class="av">' + IMG('avatar-' + n) + '</div></button>').join('');
+const photoOf = (p) => { if (!p || !p.ID) return ''; const r = tbl('사진').rows.find((x) => x.ID === p.ID); return r && /^data:image\//.test(r['사진'] || '') ? r['사진'] : ''; };
+const avImg = (p) => { const ph = photoOf(p); return ph ? '<img class="ph" src="' + ph + '" alt="">' : IMG('avatar-' + avatarNo(p)); };
+const avatar = (p, size) => '<div class="av ' + size + '">' + avImg(p) + '</div>';
+async function setPhoto(pid, data) {
+  const t = tbl('사진'); if (!t.headers.length) t.headers = ['ID', '사진'];
+  const ex = t.rows.find((r) => r.ID === pid);
+  if (ex) { if ((ex['사진'] || '') !== data) await commit('사진', 'update', { '사진': data }, pid); }
+  else if (data) await commit('사진', 'append', { ID: pid, '사진': data }, pid);
+}
+function phPrev(a, cur) { const ph = a.photo !== undefined ? a.photo : photoOf(cur); return ph ? '<img class="ph" src="' + ph + '" alt="">' : IMG('avatar-' + avatarNo(cur)); }
+function openCrop(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onerror = () => { URL.revokeObjectURL(url); alert('이미지를 열 수 없습니다.'); };
+  img.onload = () => {
+    const V = 280, W = img.naturalWidth, H = img.naturalHeight, minSc = V / Math.min(W, H);
+    let sc = minSc, ox = (V - W * sc) / 2, oy = (V - H * sc) / 2;
+    const ov = document.createElement('div'); ov.className = 'crop';
+    ov.innerHTML = '<div class="cbox"><div style="color:#fff;font-size:14px">끌어서 위치를, 막대로 크기를 맞추세요</div><div class="cv"><canvas id="cc" width="280" height="280"></canvas><div class="ring"></div></div><input type="range" id="cz" min="100" max="400" value="100"><div><button class="btn" id="cok">사용</button><button class="btn s" id="cno">취소</button></div></div>';
+    document.body.appendChild(ov);
+    const cv = ov.querySelector('#cc'), g = cv.getContext('2d');
+    const clamp = () => { ox = Math.min(0, Math.max(V - W * sc, ox)); oy = Math.min(0, Math.max(V - H * sc, oy)); };
+    const draw = () => { clamp(); g.fillStyle = '#fff'; g.fillRect(0, 0, V, V); g.drawImage(img, ox, oy, W * sc, H * sc); };
+    draw(); let drag = null;
+    cv.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, ox, oy }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} };
+    cv.onpointermove = (e) => { if (!drag) return; ox = drag.ox + (e.clientX - drag.x); oy = drag.oy + (e.clientY - drag.y); draw(); };
+    cv.onpointerup = cv.onpointercancel = () => (drag = null);
+    ov.querySelector('#cz').oninput = (e) => { const cx = (V / 2 - ox) / sc, cy = (V / 2 - oy) / sc; sc = minSc * e.target.value / 100; ox = V / 2 - cx * sc; oy = V / 2 - cy * sc; draw(); };
+    const close = () => { ov.remove(); URL.revokeObjectURL(url); };
+    ov.querySelector('#cno').onclick = close;
+    ov.querySelector('#cok').onclick = () => {
+      const out = document.createElement('canvas'); out.width = out.height = 240; const k = 240 / V;
+      out.getContext('2d').drawImage(img, ox * k, oy * k, W * sc * k, H * sc * k);
+      let q = 0.82, d = out.toDataURL('image/jpeg', q); while (d.length > 30000 && q > 0.3) { q -= 0.1; d = out.toDataURL('image/jpeg', q); }
+      S.arg.photo = d; const pv = $('#phprev'); if (pv) pv.innerHTML = '<img class="ph" src="' + d + '" alt="">'; close();
+    };
+  };
+  img.src = url;
+}
 const BADGE = (t) => (/골프/.test(t) ? 'badge-flag' : /파트너/.test(t) ? 'badge-heart' : /vip/i.test(t) ? 'badge-crown' : '');
 const tagChip = (t) => '<span class="tag">' + (BADGE(t) ? IMG(BADGE(t)) : '') + esc(t) + '</span>';
 function shell(title, body, canBack, o) {
   o = o || {};
   const pend = S.queue.length ? ' <span class="tag">대기 ' + S.queue.length + '</span>' : '';
-  const nin = tbl('수신함').rows.filter((r) => r['상태'] !== '처리됨').length;
-  const on = (v) => S.view === v || (v === 'people' && S.view === 'person') || (v === 'meetings' && S.view === 'meeting');
+  const nin = pendingIn().length;
+  const on = (v) => S.view === v || (v === 'people' && S.view === 'person') || (v === 'meetings' && (S.view === 'meeting' || S.view === 'group')) || (v === 'inbox' && S.view === 'inboxProc');
   const nav = [['home', '홈', 'home'], ['people', '사람들', 'users'], ['meetings', '만남', 'cal'], ['inbox', '수신함', 'inbox'], ['settings', '설정', 'settings']]
     .map(([v, l, ic]) => '<button data-act="tab" data-v="' + v + '" class="' + (on(v) ? 'on' : '') + '">' + SVG(ICO[ic]) + l + (v === 'inbox' && nin ? '<span class="bd">' + nin + '</span>' : '') + '</button>').join('');
   $('#app').innerHTML = '<header>' + (canBack ? '<button data-act="back" aria-label="뒤로">' + SVG(ICO.back) + '</button>' : '') + '<h1>' + (o.icon ? IMG(o.icon) : '') + esc(title) + pend + '</h1>' + (o.right || '') +
@@ -224,8 +267,8 @@ function shell(title, body, canBack, o) {
 function render() {
   if (!S.dk) return;
   const v = S.view;
-  if (v === 'home') home(); else if (v === 'people') people(); else if (v === 'person') personView(S.arg); else if (v === 'schedule') schedule(); else if (v === 'meetings') meetingsList();
-  else if (v === 'form') form(S.arg); else if (v === 'inbox') inbox(); else if (v === 'misc') misc(); else if (v === 'settings') settings();
+  if (v === 'home') home(); else if (v === 'people') people(); else if (v === 'person') personView(S.arg); else if (v === 'schedule') schedule(); else if (v === 'meetings') meetingsList(); else if (v === 'group') groupView(S.arg); else if (v === 'review') reviewView();
+  else if (v === 'form') form(S.arg); else if (v === 'inbox') inbox(); else if (v === 'inboxProc') inboxProc(S.arg); else if (v === 'misc') misc(); else if (v === 'settings') settings();
   else if (v === 'meeting') meetingView(S.arg);
 }
 const plink = (id, name) => '<a class="tag" data-act="person" data-id="' + esc(id) + '" href="#">' + esc(name) + '</a>';
@@ -246,10 +289,13 @@ function home() {
   const ms = tbl('만남기록').rows.map((m) => ({ ...m, d: nd(m['날짜']) }));
   const t = today(), tm = addDays(1);
   const soon = ms.filter((m) => m.d === t || m.d === tm).sort((a, b) => a.d.localeCompare(b.d));
-  const pend = tbl('수신함').rows.filter((r) => r['상태'] !== '처리됨').length;
+  const pend = pendingIn().length;
   let h = IMG('logo-hero', 'logo', 'PEOPLEs') + '<div class="grid">' + [['people', 'menu-people', '사람들'], ['meetings', 'menu-meeting', '만남'], ['schedule', 'menu-schedule', '일정'], ['search', 'menu-search', '검색'], ['inbox', 'menu-inbox', '수신함'], ['settings', 'menu-settings', '설정']]
     .map(([v, im, l]) => '<button class="mb" data-act="tab" data-v="' + v + '">' + (v === 'inbox' && pend ? '<span class="bd">' + pend + '</span>' : '') + IMG(im) + l + '</button>').join('') + '</div>';
+  if (pend) h += '<div class="call" data-act="tab" data-v="inbox" style="cursor:pointer"><b>' + IMG('badge-flag') + '수신함 ' + pend + '건</b>정리하지 않은 메모가 있어요. 눌러서 처리하세요</div>';
   if (soon.length) h += '<div class="box"><h3>오늘·내일 만남</h3>' + briefCards(soon) + '</div>';
+  const nowD = new Date(), mo = nowD.getMonth() + 1;
+  if (mo >= 11 || mo <= 1) { const ry = mo <= 1 ? nowD.getFullYear() - 1 : nowD.getFullYear(); h += '<div class="call" data-act="review" data-v="' + ry + '" style="cursor:pointer"><b>' + IMG('badge-crown') + ry + ' 결산</b>올해 만남·경조사 요약 보기</div>'; }
   h += '<div class="sub" style="margin:8px 4px;text-align:center">마지막 동기화: ' + esc(S.lastSync || '없음') + '</div>';
   shell('', h);
 }
@@ -288,10 +334,14 @@ function people() {
 function schedule() {
   const tb = S.stab || 'soon', t = today(), tm = addDays(1), lim = addDays(30);
   const ms = tbl('만남기록').rows.map((m) => ({ ...m, d: nd(m['날짜']) }));
-  let h = '<div class="seg" style="margin-top:6px">' + [['soon', '오늘·내일 만남'], ['bday', '다가오는 생일']].map(([k, l]) => '<button data-act="stab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
+  let h = '<div class="seg" style="margin-top:6px">' + [['soon', '오늘·내일 만남'], ['bday', '다가오는 생일'], ['change', '최근 변화']].map(([k, l]) => '<button data-act="stab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
   if (tb === 'soon') {
     const soon = ms.filter((m) => m.d === t || m.d === tm).sort((a, b) => a.d.localeCompare(b.d)), up = ms.filter((m) => m.d > tm && m.d <= lim).sort((a, b) => a.d.localeCompare(b.d));
     h += '<div style="margin-top:12px">' + (soon.length ? briefCards(soon) : '<div class="sub" style="padding:10px 0">오늘·내일 예정된 만남이 없습니다.</div>') + '</div><div class="box"><h3>앞으로 30일 약속</h3>' + (up.map(meetingCard).join('') || '<div class="sub">없음</div>') + '</div>';
+  } else if (tb === 'change') {
+    const lim90 = addDays(-90), chg = tbl('이력').rows.filter((r) => ['소속', '직함'].includes(r['항목']) && r['새 값'] && nd(r['기록일']) >= lim90).sort((x, y) => nd(y['기록일']).localeCompare(nd(x['기록일'])));
+    h += '<div class="sub" style="padding:10px 0 4px">최근 90일 동안 소속·직함이 바뀐 사람입니다. 연락할 좋은 구실이 됩니다.</div>' + (chg.map((r) => { const p = tbl('인물').rows.find((x) => x.ID === r['ID'] || x['이름'] === r['이름']);
+      return '<div class="pl"' + (p ? ' data-act="person" data-id="' + esc(p.ID) + '"' : '') + '>' + (p ? avatar(p, 's') : '<div class="av s"></div>') + '<div><div class="nm">' + esc(r['이름']) + '</div><div class="sub">' + esc(r['항목']) + ': ' + esc(r['이전 값'] || '-') + ' → <b style="color:var(--pri)">' + esc(r['새 값']) + '</b></div></div><span class="sub">' + esc(nd(r['기록일'])) + '</span></div>'; }).join('') || '<div class="sub" style="padding:14px 0">최근 90일 안에 변화 기록이 없습니다.</div>');
   } else {
     const bd = upcomingBirthdays();
     h += '<div class="dec" style="justify-content:space-between">' + IMG('deco-gift') + IMG('deco-birthday') + IMG('deco-gift') + '</div>' +
@@ -299,18 +349,86 @@ function schedule() {
   }
   shell('일정', h, false, { icon: 'menu-schedule' });
 }
+// ---------- 모임 · 경조사 · 변화 · 결산 ----------
+const memIds = (g) => String(g['멤버ID'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+const groupMeetings = (id) => tbl('만남기록').rows.filter((m) => m['모임ID'] === id).sort((a, b) => nd(b['날짜']).localeCompare(nd(a['날짜'])));
+const won = (n) => Number(n || 0).toLocaleString() + '원';
+const camt = (c) => parseInt(String(c['금액'] || '').replace(/\D/g, '')) || 0;
+const ckind = (c) => (/받/.test(c['구분'] || '') ? 'in' : /보|지출/.test(c['구분'] || '') ? 'out' : '');
+function cerStats(rows) { const r = { out: 0, inn: 0, no: 0, ni: 0 }; for (const c of rows) { const k = ckind(c), a = camt(c); if (k === 'out') { r.out += a; r.no++; } else if (k === 'in') { r.inn += a; r.ni++; } } return r; }
+const cerBox = (s) => '<div class="box" style="display:flex;text-align:center;gap:6px"><div style="flex:1"><div class="sub">보낸 ' + s.no + '건</div><b>' + won(s.out) + '</b></div><div style="flex:1"><div class="sub">받은 ' + s.ni + '건</div><b>' + won(s.inn) + '</b></div><div style="flex:1"><div class="sub">차액(보냄−받음)</div><b style="color:' + (s.out - s.inn > 0 ? 'var(--warn)' : 'var(--pri)') + '">' + (s.out - s.inn > 0 ? '+' : '') + won(s.out - s.inn) + '</b></div></div>';
+function groupsHtml() {
+  const gs = tbl('모임').rows;
+  return (gs.map((g) => {
+    const ids = memIds(g), ms = groupMeetings(g.ID), last = ms.find((m) => nd(m['날짜']) <= today());
+    return '<div class="box" data-act="group" data-id="' + esc(g.ID) + '" style="cursor:pointer"><div style="display:flex;gap:12px;align-items:center"><div class="stack">' + ids.slice(0, 5).map((i) => person(i) ? avatar(person(i), 'm') : '').join('') + '</div><div style="min-width:0"><div class="nm">' + esc(g['이름']) + '</div><div class="sub">멤버 ' + ids.length + '명 · ' + (last ? '마지막 ' + esc(nd(last['날짜'])) : '모임 기록 없음') + (g['다음 모임'] ? ' · 다음 ' + esc(g['다음 모임']) : '') + '</div></div></div></div>';
+  }).join('') || '<div class="sub" style="padding:14px 0">모임이 없습니다. 위의 + 버튼으로 만드세요.</div>');
+}
+function cerHtml() {
+  const all = tbl('경조사').rows, yr = String(new Date().getFullYear()), cur = all.filter((c) => nd(c['날짜']).startsWith(yr));
+  const per = {}; for (const c of all) { const k = c['인물ID'] || c['인물명']; (per[k] = per[k] || { name: c['인물명'], id: c['인물ID'], rows: [] }).rows.push(c); }
+  const list = Object.values(per).map((x) => ({ ...x, s: cerStats(x.rows) })).sort((a, b) => Math.abs(b.s.out - b.s.inn) - Math.abs(a.s.out - a.s.inn));
+  const recent = all.slice().sort((a, b) => nd(b['날짜']).localeCompare(nd(a['날짜']))).slice(0, 30);
+  return '<div class="card"><h3>' + yr + '년</h3>' + cerBox(cerStats(cur)) + '</div><div class="card"><h3>전체</h3>' + cerBox(cerStats(all)) + '</div>' +
+    '<div class="card"><h3>사람별 주고받기</h3>' + (list.map((x) => { const p = person(x.id); return '<div class="pl"' + (p ? ' data-act="person" data-id="' + esc(p.ID) + '"' : '') + '>' + (p ? avatar(p, 'm') : '<div class="av m"></div>') + '<div><div class="nm" style="font-size:15px">' + esc(x.name) + '</div><div class="sub">보냄 ' + won(x.s.out) + ' · 받음 ' + won(x.s.inn) + '</div></div><b style="color:' + (x.s.out - x.s.inn > 0 ? 'var(--warn)' : 'var(--pri)') + '">' + (x.s.out - x.s.inn > 0 ? '+' : '') + (x.s.out - x.s.inn).toLocaleString() + '</b></div>'; }).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>' +
+    '<div class="card"><h3>최근 내역</h3>' + (recent.map((c) => '<div class="row"><span class="sub" style="width:84px">' + esc(nd(c['날짜'])) + '</span><span>' + esc(c['인물명']) + ' · ' + esc(c['내용']) + '<div class="sub">' + esc([c['구분'], camt(c) ? won(camt(c)) : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</div></span></div>').join('') || '<div class="sub">없음</div>') + '</div>';
+}
 function meetingsList() {
-  const t = today(), ms = tbl('만남기록').rows.map((m) => ({ ...m, d: nd(m['날짜']) }));
-  const up = ms.filter((m) => m.d > t).sort((a, b) => a.d.localeCompare(b.d)), past = ms.filter((m) => m.d <= t).sort((a, b) => b.d.localeCompare(a.d));
-  shell('만남', (up.length ? '<div class="box"><h3>예정</h3>' + up.map(meetingCard).join('') + '</div>' : '') + '<div class="box"><h3>지난 만남</h3>' + (past.map(meetingCard).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>',
-    false, { icon: 'menu-meeting', right: '<button data-act="newMeet" aria-label="새 만남">' + SVG(ICO.plus) + '</button>' });
+  const tb = S.mtab || 'meet', t = today(), ms = tbl('만남기록').rows.map((m) => ({ ...m, d: nd(m['날짜']) }));
+  let h = '<div class="seg" style="margin-top:6px">' + [['meet', '만남'], ['group', '모임'], ['cer', '경조사']].map(([k, l]) => '<button data-act="mtab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
+  if (tb === 'meet') {
+    const up = ms.filter((m) => m.d > t).sort((a, b) => a.d.localeCompare(b.d)), past = ms.filter((m) => m.d <= t).sort((a, b) => b.d.localeCompare(a.d));
+    h += (up.length ? '<div class="card"><h3>예정</h3>' + up.map(meetingCard).join('') + '</div>' : '') + '<div class="card"><h3>지난 만남</h3>' + (past.map(meetingCard).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>';
+  } else if (tb === 'group') h += '<div style="margin-top:12px">' + groupsHtml() + '</div>';
+  else h += cerHtml();
+  shell('만남', h, false, { icon: 'menu-meeting', right: tb === 'meet' ? '<button data-act="newMeet" aria-label="새 만남">' + SVG(ICO.plus) + '</button>' : tb === 'group' ? '<button data-act="newGroup" aria-label="새 모임">' + SVG(ICO.plus) + '</button>' : '' });
+}
+function groupView(id) {
+  const g = tbl('모임').rows.find((x) => x.ID === id); if (!g) return shell('모임', '없는 모임입니다', true);
+  const ids = memIds(g), ms = groupMeetings(id), t = today(), last = ms.find((m) => nd(m['날짜']) <= t);
+  let nxt = g['다음 모임'] || ''; const per = parseInt(g['정기 주기(개월)']) || 0;
+  if (!nxt && per && last) { const d = new Date(nd(last['날짜']) + 'T12:00:00'); d.setMonth(d.getMonth() + per); nxt = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' (추정)'; }
+  const names = ids.map((i) => (person(i) || {})['이름']).filter(Boolean).join(', ');
+  shell(g['이름'], (g['설명'] ? '<div class="sub" style="margin:10px 0">' + esc(g['설명']) + '</div>' : '') +
+    '<div class="box" style="display:flex;text-align:center;gap:6px"><div style="flex:1"><div class="sub">멤버</div><b>' + ids.length + '명</b></div><div style="flex:1"><div class="sub">모임 기록</div><b>' + ms.length + '회</b></div><div style="flex:1"><div class="sub">마지막</div><b>' + (last ? esc(nd(last['날짜'])) : '-') + '</b></div></div>' +
+    (nxt ? '<div class="call"><b>' + IMG('badge-flag') + '다음 모임</b>' + esc(nxt) + '</div>' : '') +
+    '<div class="card"><h3>멤버</h3>' + ids.map((i) => person(i) ? '<div class="pl" data-act="person" data-id="' + esc(i) + '">' + avatar(person(i), 's') + '<div><div class="nm" style="font-size:15px">' + esc(person(i)['이름']) + '</div><div class="sub">' + esc([person(i)['소속'], person(i)['직함']].filter(Boolean).join(' · ')) + '</div></div></div>' : '').join('') + '</div>' +
+    '<div class="card"><h3>모임 기록</h3>' + (ms.map(meetingCard).join('') || '<div class="sub">아직 없습니다.</div>') + '</div>' + (g['메모'] ? '<div class="box"><h3>메모</h3><div class="pre">' + esc(g['메모']) + '</div></div>' : '') +
+    '<button class="btn" data-act="newGroupMeeting" data-id="' + esc(id) + '" data-names="' + esc(names) + '">+ 모임 기록</button><button class="btn s" data-act="edit" data-sheet="모임" data-id="' + esc(id) + '">편집</button>', true);
+}
+function reviewView() {
+  const y = S.ry || new Date().getFullYear(), ys = String(y), t = today();
+  const all = tbl('만남기록').rows.map((m) => ({ ...m, d: nd(m['날짜']) })).filter((m) => m.d <= t);
+  const ms = all.filter((m) => m.d.startsWith(ys));
+  const cnt = {}, month = Array(12).fill(0);
+  for (const m of ms) { month[+m.d.slice(5, 7) - 1]++; for (const i of String(m['참석자ID'] || '').split(',').map((s) => s.trim()).filter(Boolean)) cnt[i] = (cnt[i] || 0) + 1; }
+  const ids = Object.keys(cnt), top = ids.sort((a, b) => cnt[b] - cnt[a]).slice(0, 5);
+  const first = {}; for (const m of all) for (const i of String(m['참석자ID'] || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!first[i] || m.d < first[i]) first[i] = m.d;
+  const fresh = ids.filter((i) => (first[i] || '').startsWith(ys) && person(i));
+  const lastMet = {}; for (const m of all) for (const i of String(m['참석자ID'] || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!lastMet[i] || m.d > lastMet[i]) lastMet[i] = m.d;
+  const missed = tbl('인물').rows.filter((p) => lastMet[p.ID] && lastMet[p.ID] < ys + '-01-01' && !cnt[p.ID] && !/가족/.test(p['관계'] || '')).sort((a, b) => (parseInt(b['친밀도']) || 0) - (parseInt(a['친밀도']) || 0) || lastMet[b.ID].localeCompare(lastMet[a.ID])).slice(0, 8);
+  const cs = tbl('경조사').rows.filter((c) => nd(c['날짜']).startsWith(ys)), st = cerStats(cs);
+  const chg = tbl('이력').rows.filter((r) => ['소속', '직함'].includes(r['항목']) && nd(r['기록일']).startsWith(ys) && r['새 값']).length;
+  const gcount = tbl('모임').rows.map((g) => ({ g, n: groupMeetings(g.ID).filter((m) => nd(m['날짜']).startsWith(ys) && nd(m['날짜']) <= t).length })).filter((x) => x.n);
+  const mx = Math.max(1, ...month), big = (n, l) => '<div class="box" style="flex:1;text-align:center;margin:6px 4px"><div style="font-size:26px;font-weight:800;color:var(--pri)">' + n + '</div><div class="sub">' + l + '</div></div>';
+  const best = month.indexOf(Math.max(...month));
+  shell(ys + ' 결산', '<div style="display:flex;align-items:center;justify-content:center;gap:16px;margin:8px 0"><button class="chip" data-act="ry" data-v="-1">‹</button><b style="font-size:18px">' + ys + '년</b><button class="chip" data-act="ry" data-v="1">›</button></div>' +
+    '<div class="dec" style="justify-content:space-between">' + IMG('deco-gift') + '<div style="text-align:center"><div class="sub">올해 나는</div><div style="font-size:20px;font-weight:800">' + ids.length + '명을 ' + ms.length + '번 만났어요</div></div>' + IMG('deco-birthday') + '</div>' +
+    '<div style="display:flex;margin:0 -4px">' + big(ms.length, '만남') + big(ids.length, '만난 사람') + big(fresh.length, '새로 만난 사람') + '</div>' +
+    (ms.length ? '<div class="card"><h3>월별 만남 (가장 많은 달: ' + (best + 1) + '월)</h3><div class="bars">' + month.map((n) => '<div style="height:' + Math.round((n / mx) * 100) + '%"><b>' + (n || '') + '</b></div>').join('') + '</div><div class="bl">' + month.map((n, i) => '<span>' + (i + 1) + '</span>').join('') + '</div></div>' : '') +
+    '<div class="card"><h3>가장 자주 만난 사람 TOP 5</h3>' + (top.map((i, k) => person(i) ? '<div class="pl" data-act="person" data-id="' + esc(i) + '"><b style="width:18px;color:var(--pri)">' + (k + 1) + '</b>' + avatar(person(i), 'm') + '<div><div class="nm" style="font-size:15px">' + esc(person(i)['이름']) + '</div><div style="background:var(--ac);border-radius:6px;height:8px;margin-top:4px"><div style="width:' + Math.round(cnt[i] / cnt[top[0]] * 100) + '%;background:var(--pri);height:8px;border-radius:6px"></div></div></div><b>' + cnt[i] + '회</b></div>' : '').join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>' +
+    (fresh.length ? '<div class="card"><h3>올해 새로 만난 사람</h3>' + fresh.map((i) => plink(i, person(i)['이름'])).join('') + '</div>' : '') +
+    (missed.length ? '<div class="card"><h3>올해는 못 만난 사람 (예전엔 만났던)</h3>' + missed.map((p) => '<div class="pl" data-act="person" data-id="' + esc(p.ID) + '">' + avatar(p, 'm') + '<div><div class="nm" style="font-size:15px">' + esc(p['이름']) + '</div><div class="sub">마지막 만남 ' + esc(lastMet[p.ID]) + '</div></div></div>').join('') + '</div>' : '') +
+    '<div class="card"><h3>경조사</h3>' + cerBox(st) + '</div>' +
+    (gcount.length ? '<div class="card"><h3>모임</h3>' + gcount.map((x) => '<div class="row"><span style="flex:1">' + esc(x.g['이름']) + '</span><b>' + x.n + '회</b></div>').join('') + '</div>' : '') +
+    '<div class="card"><h3>변화</h3><div class="box">소속·직함이 바뀐 사람 <b>' + chg + '</b>건</div></div>', true);
 }
 function field(label, val, pre) {
   if (!val) return '';
   let v = esc(val); if (label === '연락처') v = '<a href="tel:' + esc(String(val).replace(/[^\d+]/g, '')) + '">' + v + '</a>'; else if (label === '이메일') v = '<a href="mailto:' + esc(val) + '">' + v + '</a>';
   return '<div class="row"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + ICO[FIELD_ICO[label] || 'dot'] + '</svg><span class="sub">' + esc(label) + '</span><span' + (pre ? ' class="pre"' : '') + '>' + v + '</span></div>';
 }
-const BASE = { 인물: ['ID', ...PERSON_F, '즐겨찾기', '아바타'], 만남기록: ['ID', '날짜', '제목', '장소', '유형', '참석자ID', '참석자명', '대화 요약', '다음에 물어볼 것', '미분류'], 경조사: ['ID', '날짜', '내용', '인물ID', '인물명', '구분', '행사', '금액', '참석 여부', '메모'] };
+const BASE = { 인물: ['ID', ...PERSON_F, '즐겨찾기', '아바타', '성별'], 모임: ['ID', '이름', '설명', '멤버ID', '정기 주기(개월)', '다음 모임', '메모'], 만남기록: ['ID', '날짜', '제목', '장소', '유형', '참석자ID', '참석자명', '대화 요약', '다음에 물어볼 것', '미분류', '모임ID'], 경조사: ['ID', '날짜', '내용', '인물ID', '인물명', '구분', '행사', '금액', '참석 여부', '메모'] };
 const extraFields = (sheet) => tbl(sheet).headers.filter((h) => !(BASE[sheet] || []).includes(h));
 function personView(id) {
   const p = person(id); if (!p) return shell('인물', '없는 인물입니다', true);
@@ -318,7 +436,7 @@ function personView(id) {
   const cs = tbl('경조사').rows.filter((c) => c['인물ID'] === id);
   const hist = tbl('이력').rows.filter((r) => r['ID'] === id || (r['이름'] && r['이름'] === p['이름'])).sort((x, y) => String(y['기록일']).localeCompare(String(x['기록일'])));
   const tb = S.ptab || 'ov';
-  let h = '<div class="hero"><div class="hills"></div><div class="av l">' + IMG('avatar-' + avatarNo(p)) + '</div><div class="info"><div class="name">' + esc(p['이름']) + '</div><div class="sub" style="font-size:14px">' + esc([p['영어이름'], p['소속'], p['직함']].filter(Boolean).join(' · ')) + '</div></div></div>' +
+  let h = '<div class="hero"><div class="hills"></div><div class="av l">' + avImg(p) + '</div><div class="info"><div class="name">' + esc(p['이름']) + '</div><div class="sub" style="font-size:14px">' + esc([p['영어이름'], p['소속'], p['직함']].filter(Boolean).join(' · ')) + '</div></div></div>' +
     (tagsOf(p).length ? '<div style="margin-top:10px">' + tagsOf(p).map(tagChip).join('') + '</div>' : '') +
     '<div class="seg" style="margin-top:10px">' + [['ov', '개요'], ['meet', '만남 ' + ms.length], ['cer', '경조사 ' + cs.length], ['hist', '이전 기록 ' + hist.length]].map(([k, l]) => '<button data-act="ptab" data-v="' + k + '" class="' + (tb === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div>';
   if (tb === 'ov') {
@@ -331,9 +449,9 @@ function personView(id) {
       const sum = (m['대화 요약'] || '').split('\n').filter((l) => l.startsWith('[' + p['이름'] + ']')).join('\n') || m['대화 요약'] || '';
       return '<div class="tl" data-act="meeting" data-id="' + esc(m.ID) + '"><div class="d"><i></i>' + (k < ms.length - 1 ? '<u></u>' : '') + '</div><div><div style="font-weight:700">' + esc(m['제목']) + ' <span class="sub" style="font-weight:400">' + esc(nd(m['날짜'])) + '</span></div><div class="sub pre">' + esc(sum.slice(0, 160)) + '</div>' + (m['다음에 물어볼 것'] ? '<div class="sub">다음에: ' + esc(m['다음에 물어볼 것']) + '</div>' : '') + '</div></div>'; }).join('') || '<div class="sub">기록이 없습니다.</div>') + '</div>';
   } else if (tb === 'hist') {
-    h += '<div style="margin-top:6px"><div class="sub" style="padding:8px 0">덮어쓰기 전의 값을 보관한 기록입니다.</div>' + (hist.map((r) => '<div class="box"><div class="sub">' + esc(nd(r['기록일'])) + (r['사유'] ? ' · ' + esc(r['사유']) : '') + '</div><div><b>' + esc(r['항목'] || '') + '</b> <span class="sub">' + esc(r['대상 시트'] || '') + '</span></div><div class="pre">' + esc(r['이전 값'] || '') + '</div>' + (r['새 값'] ? '<div class="sub pre">→ ' + esc(r['새 값']) + '</div>' : '') + '</div>').join('') || '<div class="sub" style="padding:12px 0">이전 기록이 없습니다.</div>') + '</div>';
+    h += '<div style="margin-top:6px"><div class="sub" style="padding:8px 0">덮어쓰기 전의 값을 보관한 기록입니다.</div>' + (hist.map((r) => '<div class="box"><div class="sub">' + esc(nd(r['기록일'])) + (r['사유'] ? ' · ' + esc(r['사유']) : '') + (['소속', '직함'].includes(r['항목']) && r['새 값'] ? ' · <b style="color:var(--pri)">변화</b>' : '') + '</div><div><b>' + esc(r['항목'] || '') + '</b> <span class="sub">' + esc(r['대상 시트'] || '') + '</span></div><div class="pre">' + esc(r['이전 값'] || '') + '</div>' + (r['새 값'] ? '<div class="sub pre">→ ' + esc(r['새 값']) + '</div>' : '') + '</div>').join('') || '<div class="sub" style="padding:12px 0">이전 기록이 없습니다.</div>') + '</div>';
   } else {
-    h += '<div>' + (cs.map((c) => '<div class="row"><span class="sub" style="width:96px">' + esc(nd(c['날짜'])) + '</span><span>' + esc(c['내용']) + '<div class="sub">' + esc([c['구분'], c['금액'] ? Number(String(c['금액']).replace(/\D/g, '')).toLocaleString() + '원' : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</div></span></div>').join('') || '<div class="sub" style="padding:12px 0">기록이 없습니다.</div>') + '</div>';
+    h += (cs.length ? cerBox(cerStats(cs)) : '') + '<div>' + (cs.map((c) => '<div class="row"><span class="sub" style="width:96px">' + esc(nd(c['날짜'])) + '</span><span>' + esc(c['내용']) + '<div class="sub">' + esc([c['구분'], c['금액'] ? Number(String(c['금액']).replace(/\D/g, '')).toLocaleString() + '원' : '', c['참석 여부']].filter(Boolean).join(' · ')) + '</div></span></div>').join('') || '<div class="sub" style="padding:12px 0">기록이 없습니다.</div>') + '</div>';
   }
   h += '<div style="margin-top:14px"><button class="btn" data-act="edit" data-sheet="인물" data-id="' + esc(id) + '">편집</button><button class="btn s" data-act="newMeeting" data-id="' + esc(id) + '">+ 만남</button><button class="btn s" data-act="newCeremony" data-id="' + esc(id) + '">+ 경조사</button></div>';
   shell(p['이름'], h, true, { right: '<button class="star' + (isFav(p) ? ' on' : '') + '" data-act="fav" data-id="' + esc(id) + '" aria-label="즐겨찾기">' + SVG(ICO.star) + '</button>' });
@@ -353,12 +471,13 @@ function meetingView(id) {
 }
 function form(a) {
   const { sheet, id, init } = a; const t = tbl(sheet); const cur = id ? t.rows.find((r) => r.ID === id) : { ...(init || {}) };
-  const skip = ['ID', '참석자ID', '인물ID', '참석자명', '인물명', '즐겨찾기', '아바타'];
+  const skip = ['ID', '참석자ID', '인물ID', '참석자명', '인물명', '즐겨찾기', '아바타', '성별', '모임ID', '멤버ID'];
   const hs = t.headers.filter((h) => !skip.includes(h));
   const longs = ['대화 요약', '다음에 물어볼 것', '메모', '미분류', '관심사/특징', '가족관계', '주소'];
   let h = '<div class="box">';
-  if (sheet === '인물') h += '<label>프로필 그림 (선택하지 않으면 자동)</label><input type="hidden" data-f="아바타" value="' + esc(cur['아바타'] || '') + '"><div class="picker">' + ['01', '02', '03', '04', '05', '06', '07', '08'].map((n) => '<button type="button" data-act="pickAv" data-v="' + n + '" class="' + (String(cur['아바타'] || '') === n ? 'on' : '') + '"><div class="av">' + IMG('avatar-' + n) + '</div></button>').join('') + '</div>';
-  if (sheet === '만남기록') h += '<label>참석자 (이름을 쉼표로 구분)</label><input id="f_att" value="' + esc(cur['참석자명'] || '') + '">';
+  if (sheet === '인물') h += '<label>성별</label><select data-f="성별">' + [['', '선택 안 함'], ['남', '남'], ['여', '여']].map(([v, l]) => '<option value="' + v + '"' + ((cur['성별'] || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select><label>프로필 그림 (선택하지 않으면 자동)</label><input type="hidden" data-f="아바타" value="' + esc(cur['아바타'] || '') + '"><div class="picker" id="picker">' + pickerHtml(cur['성별'] || '', cur['아바타'] || '') + '</div><label>얼굴 사진 (선택)</label><div class="phrow"><div class="av l" id="phprev">' + phPrev(a, cur) + '</div><div><button type="button" class="btn s" data-act="phPick">사진 등록 (촬영/앨범)</button><button type="button" class="btn s" data-act="phDel">사진 삭제</button></div></div><input type="file" id="phfile" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px;pointer-events:none">';
+  if (sheet === '모임') h += '<label>멤버 (이름을 쉼표로 구분)</label><input id="f_mem" value="' + esc(memIds(cur).map((i) => (person(i) || {})['이름']).filter(Boolean).join(', ')) + '">';
+  if (sheet === '만남기록') h += '<label>참석자 (이름을 쉼표로 구분)</label><input id="f_att" value="' + esc(cur['참석자명'] || '') + '">' + (tbl('모임').rows.length ? '<label>모임 (선택)</label><select data-f="모임ID"><option value="">해당 없음</option>' + tbl('모임').rows.map((g) => '<option value="' + esc(g.ID) + '"' + (cur['모임ID'] === g.ID ? ' selected' : '') + '>' + esc(g['이름']) + '</option>').join('') + '</select>' : '');
   if (sheet === '경조사') h += '<label>인물</label><input id="f_who" value="' + esc(cur['인물명'] || '') + '">';
   for (const f of hs) h += '<label>' + esc(f) + '</label>' + (longs.includes(f) ? '<textarea data-f="' + esc(f) + '">' + esc(cur[f] || '') + '</textarea>' : '<input data-f="' + esc(f) + '" value="' + esc(cur[f] || '') + '">');
   h += '</div><div class="err" id="err"></div><button class="btn" data-act="save">저장</button><button class="btn s" data-act="back">취소</button>';
@@ -370,6 +489,13 @@ async function saveForm() {
   document.querySelectorAll('[data-f]').forEach((e) => (f[e.dataset.f] = e.value.trim()));
   const byName = (n) => tbl('인물').rows.find((p) => p['이름'] === n);
   if (sheet === '인물' && !f['이름']) return ($('#err').textContent = '이름을 입력하세요');
+  if (sheet === '모임') {
+    if (!f['이름']) return ($('#err').textContent = '모임 이름을 입력하세요');
+    const names = $('#f_mem').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean), ps = names.map(byName), miss = names.filter((n, i) => !ps[i]);
+    if (miss.length) return ($('#err').textContent = '등록되지 않은 인물: ' + miss.join(', ') + ' (먼저 인물을 등록하세요)');
+    f['멤버ID'] = ps.map((p) => p.ID).join(',');
+    const gid = id || nextId('G', '모임'); await commit(sheet, id ? 'update' : 'append', id ? f : { ID: gid, ...f }, id || gid); return back();
+  }
   if (sheet === '만남기록') {
     const names = $('#f_att').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean), ps = names.map(byName);
     const miss = names.filter((n, i) => !ps[i]); if (miss.length) return ($('#err').textContent = '등록되지 않은 인물: ' + miss.join(', ') + ' (먼저 인물을 등록하세요)');
@@ -383,12 +509,97 @@ async function saveForm() {
   if (sheet === '경조사') { const p = byName($('#f_who').value.trim()); if (!p) return ($('#err').textContent = '등록되지 않은 인물입니다'); f['인물ID'] = p.ID; f['인물명'] = p['이름']; }
   const nid = id || nextId(sheet === '인물' ? 'P' : 'C', sheet);
   await commit(sheet, id ? 'update' : 'append', id ? f : { ID: nid, ...f }, id || nid);
+  if (sheet === '인물' && S.arg && S.arg.photo !== undefined) await setPhoto(id || nid, S.arg.photo);
   if (sheet === '인물' && !id) { S.hist.pop(); S.view = 'person'; S.arg = nid; render(); } else back();
 }
+const DONE = ['처리됨', '처리완료', '삭제'];
+const isDone = (r) => DONE.includes(String(r['상태'] || '').trim());
+const pendingIn = () => tbl('수신함').rows.filter((r) => !isDone(r));
+const MTYPES = ['식사/술자리', '모임/행사', '업무 미팅', '경조사', '기타'];
+const IBKEYS = { '날짜': 'date', '제목': 'title', '유형': 'type', '참석자': 'att', '장소': 'place', '요약': 'sum', '대화 요약': 'sum', '대화요약': 'sum', '다음에': 'next', '다음에 물어볼 것': 'next' };
+const findP = (n) => { n = String(n || '').trim(); if (!n) return null; const ps = tbl('인물').rows; return ps.find((p) => p['이름'] === n) || ps.find((p) => p['영어이름'] && p['영어이름'].toLowerCase() === n.toLowerCase()) || null; };
+const ibTime = (r) => String(r['입력시각'] || '').replace('T', ' ').slice(0, 16);
+function parseInbox(r) {
+  const raw = String(r['원문'] || '').replace(/\r/g, ''), o = {}; let cur = null, found = 0;
+  for (const line of raw.split('\n')) {
+    const m = line.match(/^\s*([가-힣 ]{1,10}?)\s*[:：]\s*(.*)$/);
+    if (m && IBKEYS[m[1].trim()]) { cur = IBKEYS[m[1].trim()]; o[cur] = (o[cur] != null ? o[cur] + '\n' : '') + m[2]; found++; }
+    else if (cur) o[cur] += '\n' + line;
+  }
+  const base = nd(r['입력시각']);
+  const res = { free: !found, date: '', title: '', type: '', place: '', att: [], sum: '', next: '' };
+  if (found) {
+    for (const k of Object.keys(o)) o[k] = o[k].trim();
+    res.date = /^\d{4}-\d{2}-\d{2}$/.test(nd(o.date)) ? nd(o.date) : base;
+    res.title = o.title || ''; res.place = o.place || ''; res.next = o.next || '';
+    res.type = MTYPES.find((t) => t === o.type) || (o.type ? MTYPES.find((t) => o.type.includes(t.split('/')[0])) : '') || '기타';
+    res.att = (o.att || '').split(/[,，、·]/).map((s) => s.trim()).filter(Boolean);
+    res.sum = (o.sum || '').replace(/\s+\/\s+(?=\[)/g, '\n');
+  } else {
+    let d = base; const t = raw;
+    const m1 = t.match(/(\d{4})\s*[-.\/년]\s*(\d{1,2})\s*[-.\/월]\s*(\d{1,2})/), m2 = t.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
+    const shift = (n) => { const x = new Date(base + 'T00:00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    if (m1) d = nd(m1[1] + '-' + m1[2] + '-' + m1[3]); else if (m2) d = base.slice(0, 4) + '-' + m2[1].padStart(2, '0') + '-' + m2[2].padStart(2, '0'); else if (/그저께|그제/.test(t)) d = shift(-2); else if (/어제/.test(t)) d = shift(-1);
+    res.date = d; res.type = '기타'; res.sum = raw.trim();
+    const names = []; for (const p of tbl('인물').rows) { const n = p['이름'], e = p['영어이름']; if ((n && n.length >= 2 && t.includes(n)) || (e && e.length >= 3 && t.toLowerCase().includes(e.toLowerCase()))) names.push(p['이름']); }
+    res.att = [...new Set(names)].slice(0, 6);
+  }
+  res.att = [...new Set(res.att.map((n) => { const p = findP(n); return p ? p['이름'] : n; }))];
+  if (!res.title) res.title = res.att.length ? res.att.slice(0, 3).join(', ') + ' 만남' : '만남';
+  return res;
+}
 function inbox() {
-  const rows = tbl('수신함').rows.filter((r) => r['상태'] !== '처리됨');
-  shell('수신함', '<div class="sub" style="margin:4px 0 8px">Claude에게 말한 내용 중 칸이 없거나 미처리인 것들입니다.</div>' + (rows.map((r) => '<div class="box"><div class="sub">' + esc(r['입력시각']) + '</div><div class="pre">' + esc(r['원문']) + '</div>' + (r['처리메모'] ? '<div class="sub">' + esc(r['처리메모']) + '</div>' : '') +
-    '<button class="btn s" data-act="inboxDone" data-id="' + r._row + '">처리 완료</button></div>').join('') || '<div class="box sub">대기 중인 항목이 없습니다.</div>'), false, { icon: 'menu-inbox' });
+  const rows = pendingIn();
+  shell('수신함', '<div class="sub" style="margin:4px 0 8px">수신함 <b>' + rows.length + '건</b> · Nagatn Hub나 Claude에서 들어온 메모를 정리해 만남으로 등록합니다.</div>' +
+    (rows.map((r) => '<div class="box"><div class="sub">' + esc(ibTime(r)) + (/^Nagatn/.test(r['처리메모'] || '') ? ' <span class="tag">Hub</span>' : '') + '</div><div class="pre">' + esc(r['원문']) + '</div>' + (r['처리메모'] ? '<div class="sub">' + esc(r['처리메모']) + '</div>' : '') +
+      '<button class="btn" data-act="inboxOpen" data-id="' + r._row + '">정리하기</button><button class="btn s" data-act="inboxDone" data-id="' + r._row + '">이미 처리함</button><button class="btn s" data-act="inboxDiscard" data-id="' + r._row + '">버리기</button></div>').join('') || '<div class="box sub">대기 중인 항목이 없습니다.</div>'), false, { icon: 'menu-inbox' });
+}
+function inboxProc(row) {
+  const r = tbl('수신함').rows.find((x) => x._row === row);
+  if (!r) return shell('수신함', '<div class="box sub">항목을 찾을 수 없습니다.</div>', true);
+  const d = S.draft && S.draft.row === row ? S.draft : { row, ...parseInbox(r) }; S.draft = d;
+  const types = MTYPES.includes(d.type) ? MTYPES : [...MTYPES, d.type];
+  const h = '<div class="box"><div class="sub">원문 · ' + esc(ibTime(r)) + '</div><div class="pre">' + esc(r['원문']) + '</div>' + (d.free ? '<div class="sub" style="margin-top:6px">줄 형식이 아닌 글이라 날짜·참석자만 추정해 채웠습니다. 확인해 주세요.</div>' : '') + '</div>' +
+    '<div class="box" id="ibform"><label>날짜</label><input id="ib_date" type="date" value="' + esc(d.date) + '"><label>제목</label><input id="ib_title" value="' + esc(d.title) + '"><label>장소</label><input id="ib_place" value="' + esc(d.place) + '">' +
+    '<label>유형</label><select id="ib_type">' + types.map((t) => '<option' + (t === d.type ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>' +
+    '<label>참석자 (이름을 쉼표로 구분)</label><input id="ib_att" value="' + esc(d.att.join(', ')) + '"><div id="ib_attst" class="sub">' + attStatus(d.att) + '</div>' +
+    '<label>대화 요약</label><textarea id="ib_sum">' + esc(d.sum) + '</textarea><label>다음에 물어볼 것</label><textarea id="ib_next">' + esc(d.next) + '</textarea></div>' +
+    '<div class="err" id="err"></div><button class="btn" data-act="inboxReg">만남으로 등록</button><button class="btn s" data-act="inboxDone">이미 처리함</button><button class="btn s" data-act="inboxDiscard">버리기</button>';
+  shell('수신함 정리', h, true, { icon: 'menu-inbox' });
+}
+function attStatus(names) { return names.map((n) => findP(n) ? '<span class="tag">✓ ' + esc(findP(n)['이름']) + '</span>' : '<span class="tag" style="background:#FFF1E0">＋ 새 인물 등록: ' + esc(n) + '</span>').join('') || '<span class="sub">참석자를 입력하세요</span>'; }
+function readDraft() {
+  const v = (id) => ($('#' + id) ? $('#' + id).value.trim() : '');
+  return { row: S.arg, free: false, date: v('ib_date'), title: v('ib_title'), place: v('ib_place'), type: v('ib_type'), att: v('ib_att').split(/[,，、]/).map((s) => s.trim()).filter(Boolean), sum: $('#ib_sum') ? $('#ib_sum').value.trim() : '', next: $('#ib_next') ? $('#ib_next').value.trim() : '' };
+}
+async function setInbox(row, state, memo) {
+  const r = tbl('수신함').rows.find((x) => x._row === row); if (!r) return;
+  r['상태'] = state; if (memo) r['처리메모'] = r['처리메모'] ? r['처리메모'] + ' · ' + memo : memo;
+  S.queue.push({ op: 'raw', sheet: '수신함', row, state, memo: memo || '' }); await saveCache();
+}
+async function freshen() { const w = () => new Promise((r) => setTimeout(r, 100)); while (S.busy) await w(); await sync(); while (S.busy) await w(); }
+async function registerInbox() {
+  const row = S.arg, v = readDraft(), err = (m) => { const e = $('#err'); if (e) e.textContent = m; };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return err('날짜를 입력하세요');
+  if (!v.att.length) return err('참석자를 입력하세요');
+  if (!v.title) v.title = v.att.slice(0, 3).join(', ') + ' 만남';
+  if (!navigator.onLine) return err('온라인에서 등록해 주세요 (번호 중복을 막기 위해 최신 데이터를 확인합니다)');
+  try { await Sheets.getToken(); } catch (x) { return err('로그인 실패: ' + x.message); }
+  err('최신 데이터 확인 중…'); S.lastOk = false; await freshen();
+  if (!S.lastOk) return err('동기화에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+  const r = tbl('수신함').rows.find((x) => x._row === row);
+  if (!r || isDone(r)) { alert('이미 처리된 항목입니다.'); S.draft = null; return back(); }
+  const ps = [];
+  for (const n of v.att) {
+    let p = findP(n);
+    if (!p) { const pid = nextId('P', '인물'); await commit('인물', 'append', { ID: pid, '이름': n }, pid); p = person(pid); }
+    if (!ps.includes(p)) ps.push(p);
+  }
+  const mid = nextId('M', '만남기록');
+  await commit('만남기록', 'append', { ID: mid, '날짜': v.date, '제목': v.title, '장소': v.place, '유형': v.type, '참석자ID': ps.map((p) => p.ID).join(','), '참석자명': ps.map((p) => p['이름']).join(', '), '대화 요약': v.sum, '다음에 물어볼 것': v.next }, mid);
+  for (const p of ps) if (v.date <= today() && v.date > nd(p['마지막 만남'])) await commit('인물', 'update', { '마지막 만남': v.date }, p.ID);
+  await setInbox(row, '처리완료', mid); S.draft = null;
+  alert(mid + ' 등록 완료'); back(); if (navigator.onLine) sync();
 }
 function misc() {
   const ps = tbl('인물').rows.filter((p) => p['미분류']), ms = tbl('만남기록').rows.filter((m) => m['미분류']), fd = tbl('필드사전').rows;
@@ -417,16 +628,17 @@ function applySens() {
   try { const o = JSON.parse(row['값']); for (const k of Object.keys(o)) for (const f of o[k]) if (SENS[k] && !SENS[k].includes(f)) SENS[k].push(f); } catch (e) {}
 }
 async function settings() {
-  const bio = await kvGet('bio'), al = localStorage.getItem('autoLock') || '30';
+  const bio = await kvGet('bio'), al = localStorage.getItem('autoLock') || '600';
   const plain = countPlain();
   shell('설정', '<div class="box"><h3>동기화</h3><div class="sub">마지막: ' + esc(S.lastSync || '없음') + ' · 대기 ' + S.queue.length + '건</div><button class="btn" data-act="sync">지금 동기화</button></div>' +
-    '<div class="box"><h3>보안</h3><label>자동 잠금 (백그라운드 후 초)</label><select id="al">' + [0, 30, 60, 300].map((n) => '<option value="' + n + '"' + (String(n) === al ? ' selected' : '') + '>' + (n ? n + '초' : '즉시') + '</option>').join('') + '</select>' +
+    '<div class="box"><h3>보안</h3><label>자동 잠금 (앱을 벗어난 뒤 경과 시간)</label><select id="al">' + [...new Set([0, 60, 300, 600, 1800, parseInt(al)])].sort((a, b) => a - b).map((n) => '<option value="' + n + '"' + (String(n) === al ? ' selected' : '') + '>' + (n === 0 ? '즉시' : n < 60 ? n + '초' : n / 60 + '분') + '</option>').join('') + '</select>' +
     '<button class="btn s" data-act="bioReg">' + (bio ? '생체인증 재등록' : 'Face ID / 지문 등록') + '</button><button class="btn s" data-act="chpw">비밀번호 변경</button><button class="btn s" data-act="newRec">복구키 재발급</button><button class="btn w" data-act="lock">지금 잠금</button></div>' +
     '<div class="box"><h3>민감 정보 암호화</h3><div class="sub">시트에 평문으로 남은 민감 셀: <b>' + plain + '</b>개</div><button class="btn" data-act="encAll">시트의 민감 정보 암호화 적용</button></div>' +
+    '<div class="box"><h3>연말 결산</h3><div class="sub">올해(또는 지난해)의 만남, 경조사, 변화를 한눈에 봅니다.</div><button class="btn s" data-act="review" data-v="' + new Date().getFullYear() + '">결산 보기</button></div>' +
     '<div class="box"><h3>데이터 정리</h3><div class="sub">미분류 메모와 필드사전(칸 추가 후보)을 관리합니다.</div><button class="btn s" data-act="misc">미분류 · 필드사전 열기</button></div>', false, { icon: 'menu-settings' });
   $('#al').onchange = (e) => localStorage.setItem('autoLock', e.target.value);
 }
-function countPlain() { let n = 0; for (const s of Object.keys(SENS)) for (const r of tbl(s).rows) for (const h of SENS[s]) if (r[h] && !String(r[h]).startsWith('⚠')) n++; return n; }
+function countPlain() { let n = 0; for (const s of Object.keys(SENS).filter((k) => k !== '사진')) for (const r of tbl(s).rows) for (const h of SENS[s]) if (r[h] && !String(r[h]).startsWith('⚠')) n++; return n; }
 async function encryptAll() {
   if (!confirm('시트의 연락처/이메일/주소/경조금 금액·메모를 암호화합니다(생일·가족관계는 평문으로 정리). 이후 Claude는 이 칸을 읽지 못합니다. 진행할까요?')) return;
   try { banner('암호화 중…'); while (S.busy) await new Promise((r) => setTimeout(r, 100)); await sync();
@@ -445,13 +657,24 @@ document.addEventListener('click', async (e) => {
   else if (a === 'newMeeting') go('form', { sheet: '만남기록', init: { '참석자명': person(id)['이름'], '날짜': today() } });
   else if (a === 'newCeremony') go('form', { sheet: '경조사', init: { '인물명': person(id)['이름'], '날짜': today(), '구분': '보냄' } });
   else if (a === 'save') saveForm();
+  else if (a === 'mtab') { S.mtab = el.dataset.v; render(); }
+  else if (a === 'group') go('group', id);
+  else if (a === 'newGroup') go('form', { sheet: '모임' });
+  else if (a === 'newGroupMeeting') go('form', { sheet: '만남기록', init: { '모임ID': id, '참석자명': el.dataset.names || '', '날짜': today() } });
+  else if (a === 'review') { S.ry = parseInt(el.dataset.v) || new Date().getFullYear(); go('review'); }
+  else if (a === 'ry') { S.ry = (S.ry || new Date().getFullYear()) + parseInt(el.dataset.v); render(); }
   else if (a === 'tagf') { S.tagf = el.dataset.v; render(); }
   else if (a === 'stab') { S.stab = el.dataset.v; render(); }
   else if (a === 'misc') go('misc');
   else if (a === 'newMeet') go('form', { sheet: '만남기록', init: { '날짜': today() } });
   else if (a === 'fav') { const p = person(id); await commit('인물', 'update', { '즐겨찾기': isFav(p) ? '' : '★' }, id); }
   else if (a === 'pickAv') { const inp = document.querySelector('[data-f="아바타"]'), v = el.dataset.v, same = inp.value === v; inp.value = same ? '' : v; document.querySelectorAll('.picker button').forEach((b) => b.classList.toggle('on', !same && b.dataset.v === v)); }
-  else if (a === 'inboxDone') { const row = +id; const r = tbl('수신함').rows.find((x) => x._row === row); r['상태'] = '처리됨'; S.queue.push({ op: 'raw', sheet: '수신함', row, state: '처리됨' }); await saveCache(); render(); if (navigator.onLine) sync(); }
+  else if (a === 'inboxOpen') { S.draft = null; go('inboxProc', +id); }
+  else if (a === 'inboxDone') { const row = id ? +id : S.arg; await setInbox(row, '처리완료'); S.draft = null; if (S.view === 'inboxProc') back(); else render(); if (navigator.onLine) sync(); }
+  else if (a === 'inboxDiscard') { if (!confirm('이 메모를 버릴까요? (상태가 "삭제"로 바뀌고 목록에서 사라집니다)')) return; const row = id ? +id : S.arg; await setInbox(row, '삭제'); S.draft = null; if (S.view === 'inboxProc') back(); else render(); if (navigator.onLine) sync(); }
+  else if (a === 'inboxReg') registerInbox();
+  else if (a === 'phPick') { const f = $('#phfile'); if (f) { f.value = ''; f.click(); } }
+  else if (a === 'phDel') { S.arg.photo = ''; const pv = $('#phprev'); if (pv) pv.innerHTML = phPrev(S.arg, S.arg.id ? person(S.arg.id) || {} : { '성별': ($('[data-f="성별"]') || {}).value, '아바타': ($('[data-f="아바타"]') || {}).value }); }
   else if (a === 'bioReg') bioRegister(); else if (a === 'lock') showLock();
   else if (a === 'encAll') encryptAll();
   else if (a === 'promote') { const r = tbl('필드사전').rows.find((x) => x._row === +id); const sensitive = confirm('"' + r['임시 필드명'] + '" 칸을 추가합니다.\n연락처처럼 민감한 정보라 암호화할까요?\n(확인=암호화, 취소=평문)');
@@ -460,6 +683,17 @@ document.addEventListener('click', async (e) => {
     try { await addColumn(sh.trim(), nm, sens); render(); alert('추가되었습니다.'); } catch (x) { alert('실패: ' + x.message); } }
   else if (a === 'chpw') { const n = prompt('새 비밀번호 (8자 이상)'); if (n && n.length >= 8) { S.meta = await P.rewrapPassword(S.meta, S.dkRaw, n); await kvSet('meta', S.meta); await kvDel('bio'); try { await Sheets.getToken(); await saveMeta(); alert('변경되었습니다. 생체인증은 다시 등록해 주세요.'); } catch (x) { alert('시트 저장 실패 — 온라인에서 다시 시도: ' + x.message); } } }
   else if (a === 'newRec') { try { const r = await P.reissueRecovery(S.meta, S.dkRaw); await Sheets.getToken(); S.meta = r.meta; await saveMeta(); await kvSet('meta', S.meta); alert('새 복구키 (지금만 표시):\n\n' + r.recovery); } catch (x) { alert('실패: ' + x.message); } }
+});
+document.addEventListener('input', (e) => {
+  if (!e.target.closest || !e.target.closest('#ibform')) return;
+  S.draft = readDraft(); const st = $('#ib_attst'); if (st) st.innerHTML = attStatus(S.draft.att);
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.id === 'phfile' && t.files && t.files[0]) { openCrop(t.files[0]); return; }
+  if (t.closest && t.closest('#ibform')) { S.draft = readDraft(); }
+  if (t.matches && t.matches('select[data-f="성별"]')) { const inp = document.querySelector('[data-f="아바타"]'), pool = poolOf(t.value); if (inp && !pool.includes(inp.value)) inp.value = ''; const pk = $('#picker'); if (pk) pk.innerHTML = pickerHtml(t.value, inp ? inp.value : ''); }
+  if (t.matches && t.matches('select[data-f="모임ID"]')) { const g = tbl('모임').rows.find((x) => x.ID === t.value), att = $('#f_att'); if (g && att && !att.value.trim()) att.value = memIds(g).map((i) => (person(i) || {})['이름']).filter(Boolean).join(', '); }
 });
 boot();
 window.__S = S;
